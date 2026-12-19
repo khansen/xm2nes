@@ -394,6 +394,22 @@ int main(int argc, char *argv[])
             int tmp_fd;
             struct stat st;
             mode_t target_mode;
+            if (lstat(output_filename, &st) == 0) {
+                if (!S_ISREG(st.st_mode)) {
+                    fprintf(stderr, "xm2nes: refusing to overwrite non-regular file `%s'\n", output_filename);
+                    xm_destroy(&xm);
+                    return(1);
+                }
+                target_mode = st.st_mode & 0777;
+            } else if (errno == ENOENT) {
+                mode_t mask = umask(0);
+                umask(mask);
+                target_mode = (mode_t)(0666 & ~mask);
+            } else {
+                fprintf(stderr, "xm2nes: failed to inspect `%s'\n", output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
             tmp_output_filename = (char *)malloc(tlen);
             if (!tmp_output_filename) {
                 fprintf(stderr, "xm2nes: out of memory\n");
@@ -406,26 +422,6 @@ int main(int argc, char *argv[])
             tmp_fd = mkstemp(tmp_output_filename);
             if (tmp_fd < 0) {
                 fprintf(stderr, "xm2nes: failed to create temporary file for `%s'\n", output_filename);
-                free(tmp_output_filename);
-                xm_destroy(&xm);
-                return(1);
-            }
-            if (lstat(output_filename, &st) == 0) {
-                if (S_ISREG(st.st_mode)) {
-                    target_mode = st.st_mode & 0777;
-                } else {
-                    mode_t mask = umask(0);
-                    umask(mask);
-                    target_mode = (mode_t)(0666 & ~mask);
-                }
-            } else if (errno == ENOENT) {
-                mode_t mask = umask(0);
-                umask(mask);
-                target_mode = (mode_t)(0666 & ~mask);
-            } else {
-                fprintf(stderr, "xm2nes: failed to inspect `%s'\n", output_filename);
-                close(tmp_fd);
-                remove(tmp_output_filename);
                 free(tmp_output_filename);
                 xm_destroy(&xm);
                 return(1);

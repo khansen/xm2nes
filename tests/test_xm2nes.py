@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import struct
 import subprocess
 import sys
@@ -221,6 +222,25 @@ def test_malformed_note_rejected() -> None:
             f"Expected pattern_count=257 to be rejected: rc={res_p257.returncode} err={res_p257.stderr!r}"
         )
         assert "pattern count" in res_p257.stderr and "257" in res_p257.stderr
+
+        # 8. Refuse to overwrite special-file destinations (FIFO, symlink, directory)
+        fifo_out = os.path.join(td, "out.fifo")
+        os.mkfifo(fifo_out)
+        res_fifo = run_xm2nes(["--channels=0,1,2,3,4", f"--output={fifo_out}", xm_good])
+        assert res_fifo.returncode != 0 and res_fifo.stdout == "", (
+            f"Expected FIFO destination to be rejected: rc={res_fifo.returncode} err={res_fifo.stderr!r}"
+        )
+        assert stat.S_ISFIFO(os.lstat(fifo_out).st_mode), "FIFO destination was destroyed or replaced!"
+
+        sym_out = os.path.join(td, "out_link.inc")
+        os.symlink(priv_out, sym_out)
+        res_sym_out = run_xm2nes(["--channels=0,1,2,3,4", f"--output={sym_out}", xm_good])
+        assert res_sym_out.returncode != 0 and res_sym_out.stdout == "", (
+            f"Expected symlink destination to be rejected: rc={res_sym_out.returncode}"
+        )
+        assert os.path.islink(sym_out), "Symlink destination was replaced!"
+        leftovers = [f for f in os.listdir(td) if ".tmp." in f or f.startswith(".xm2nes.")]
+        assert not leftovers, f"Leftover temp files after rejected special-file outputs: {leftovers}"
     print("PASS test_malformed_note_rejected")
 
 
