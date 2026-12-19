@@ -19,7 +19,7 @@
 #define INSTRMAP_H
 
 struct instr_mapping {
-    unsigned char target_instr;
+    int target_instr;
     int transpose;
 };
 
