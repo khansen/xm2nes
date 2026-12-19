@@ -2,3 +2,6 @@ packages
 *.o
 xm2nes
 
+
+__pycache__/
+*.pyc

@@ -20,6 +20,10 @@
 #include <string.h>
 #include <assert.h>
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "xm2nes.h"
 
@@ -82,18 +86,41 @@ static int get_ident(char *s, int i)
 static int get_value(char *s, int i)
 {
     int len = 0;
-    if ((s[i+len] == '-') || isalnum((unsigned char)s[i+len])) {
+    while (s[i+len] && !IS_SPACE(s[i+len]) && s[i+len] != '\n' && s[i+len] != '\r')
         ++len;
-        while (isalnum((unsigned char)s[i+len]))
-            ++len;
-    }
     return len;
+}
+
+static int parse_int_token(const char *s, int len, long min_val, long max_val, long *out)
+{
+    char buf[64];
+    char *end = NULL;
+    long val;
+    if (len <= 0 || len >= (int)sizeof(buf))
+        return 0;
+    memcpy(buf, s, len);
+    buf[len] = '\0';
+    if (buf[0] == '+' || buf[0] == '-') {
+        if (!isdigit((unsigned char)buf[1]))
+            return 0;
+    } else if (!isdigit((unsigned char)buf[0])) {
+        return 0;
+    }
+    errno = 0;
+    val = strtol(buf, &end, 0);
+    if (errno == ERANGE || end != buf + len)
+        return 0;
+    if (val < min_val || val > max_val)
+        return 0;
+    *out = val;
+    return 1;
 }
 
 static int parse_instruments_map_file(const char *path, struct instr_mapping *map)
 {
     int ok;
     int lineno = 0;
+    int i;
     char line[1024];
     int defined_set[128/(sizeof(int)*8)];
     FILE *fp = fopen(path, "rt");
@@ -101,21 +128,29 @@ static int parse_instruments_map_file(const char *path, struct instr_mapping *ma
         fprintf(stderr, "xm2nes: failed to open `%s' for reading\n", path);
         return 0;
     }
+    for (i = 0; i < 128; ++i) {
+        map[i].target_instr = -1;
+        map[i].transpose = 0;
+    }
     memset(defined_set, 0, sizeof(defined_set));
     ok = 1;
     while (ok && fgets(line, 1023, fp) != NULL) {
         int source_instr = -1;
         int target_instr = -1;
+        int has_target = 0;
         int transpose = 0;
         int pos = 0;
         ++lineno;
-        if (line[pos] == '#')
-            continue; /* Comment */
-        while (line[pos] && (line[pos] != '\n')) {
+        eat_ws(line, &pos);
+        if (!line[pos] || line[pos] == '\n' || line[pos] == '\r' || line[pos] == '#')
+            continue; /* Blank line or comment */
+        while (line[pos] && (line[pos] != '\n') && (line[pos] != '\r')) {
             int len;
             int attr = -1;
-            int val;
+            long lval = 0;
             eat_ws(line, &pos);
+            if (!line[pos] || line[pos] == '\n' || line[pos] == '\r')
+                break;
             len = get_ident(line, pos);
             if (!len) {
                 fprintf(stderr, "%s:%d.%d: attribute name expected\n", path, lineno, pos+1);
@@ -148,32 +183,40 @@ static int parse_instruments_map_file(const char *path, struct instr_mapping *ma
                 ok = 0;
                 break;
             }
-            val = strtol(&line[pos], 0, 0);
             switch (attr) {
                 case 0: /* source */
-                    source_instr = val;
+                    if (!parse_int_token(&line[pos], len, 1, 128, &lval)) {
+                        fprintf(stderr, "%s:%d.%d: invalid source instrument\n", path, lineno, pos+1);
+                        ok = 0;
+                    } else {
+                        source_instr = (int)lval;
+                    }
                     break;
                 case 1: /* target */
-                    target_instr = val;
+                    if (!parse_int_token(&line[pos], len, 0, 63, &lval)) {
+                        fprintf(stderr, "%s:%d.%d: invalid target instrument\n", path, lineno, pos+1);
+                        ok = 0;
+                    } else {
+                        target_instr = (int)lval;
+                        has_target = 1;
+                    }
                     break;
                 case 2: /* transpose */
-                    transpose = val;
+                    if (!parse_int_token(&line[pos], len, -1000, 1000, &lval)) {
+                        fprintf(stderr, "%s:%d.%d: invalid transpose value\n", path, lineno, pos+1);
+                        ok = 0;
+                    } else {
+                        transpose = (int)lval;
+                    }
                     break;
             }
+            if (!ok)
+                break;
             pos += len;
         }
         if (ok) {
             if (source_instr <= 0) {
                 fprintf(stderr, "%s:%d: source attribute not specified\n", path, lineno);
-                ok = 0;
-                break;
-            } else if (source_instr > 128) {
-                fprintf(stderr, "%s:%d: invalid source instrument\n", path, lineno);
-                ok = 0;
-                break;
-            }
-            if (target_instr >= 64) {
-                fprintf(stderr, "%s:%d: invalid target instrument\n", path, lineno);
                 ok = 0;
                 break;
             }
@@ -184,10 +227,8 @@ static int parse_instruments_map_file(const char *path, struct instr_mapping *ma
                 ok = 0;
                 break;
             }
-            if (target_instr >= 0)
-                map[source_instr].target_instr = target_instr;
-            if (transpose != 0)
-                map[source_instr].transpose = transpose;
+            map[source_instr].target_instr = has_target ? target_instr : source_instr;
+            map[source_instr].transpose = transpose;
             defined_set[source_instr / (sizeof(int)*8)] |= 1 << (source_instr & (sizeof(int)*8-1));
         }
     }
@@ -217,6 +258,8 @@ int main(int argc, char *argv[])
     options.instr_map = instr_map;
     options.channels = 0x1F;
     options.label_prefix = 0;
+    options.input_filename = 0;
+    options.program_version = program_version;
     options.order_start_offset = 0;
     options.order_end_offset = -1;
     /* Process arguments. */
@@ -258,9 +301,21 @@ int main(int argc, char *argv[])
                 } else if (!strncmp("label-prefix=", opt, 13)) {
                     label_prefix = &opt[13];
                 } else if (!strncmp("order-end=", opt, 10)) {
-                    options.order_end_offset = strtol(&opt[10], 0, 0);
+                    long lval = 0;
+                    const char *s = &opt[10];
+                    if (!parse_int_token(s, (int)strlen(s), 0, 255, &lval)) {
+                        fprintf(stderr, "xm2nes: invalid --order-end value `%s'\n", s);
+                        return(-1);
+                    }
+                    options.order_end_offset = (int)lval;
                 } else if (!strncmp("order-start=", opt, 12)) {
-                    options.order_start_offset = strtol(&opt[12], 0, 0);
+                    long lval = 0;
+                    const char *s = &opt[12];
+                    if (!parse_int_token(s, (int)strlen(s), 0, 255, &lval)) {
+                        fprintf(stderr, "xm2nes: invalid --order-start value `%s'\n", s);
+                        return(-1);
+                    }
+                    options.order_start_offset = (int)lval;
                 } else if (!strcmp("verbose", opt)) {
                     verbose = 1;
                 } else if (!strcmp("help", opt)) {
@@ -298,32 +353,25 @@ int main(int argc, char *argv[])
 
     {
         struct xm xm;
-        FILE *out;
-        if (!output_filename)
-            out = stdout;
-        else {
-            out = fopen(output_filename, "wt");
-            if (!out) {
-                fprintf(stderr, "xm2nes: failed to open `%s' for writing\n", output_filename);
-                return(-1);
-            }
-        }
+        FILE *out = NULL;
+        char *tmp_output_filename = NULL;
+        int ret = 0;
 
         {
             FILE *in;
             in = fopen(input_filename, "rb");
             if (!in) {
                 fprintf(stderr, "xm2nes: failed to open `%s' for reading\n", input_filename);
-                return(-1);
+                return(1);
             }
             if (verbose)
                 fprintf(stdout, "Reading `%s'...\n", input_filename);
             {
-                int ret = xm_read(in, &xm);
+                int xm_ret = xm_read(in, &xm);
                 fclose(in);
-                if (ret != XM_NO_ERROR) {
-                    fprintf(stderr, "xm2nes: failed to read XM file (error %d)\n", ret);
-                    return(-1);
+                if (xm_ret != XM_NO_ERROR) {
+                    fprintf(stderr, "xm2nes: failed to read XM file (error %d)\n", xm_ret);
+                    return(1);
                 }
             }
             if (verbose)
@@ -335,6 +383,67 @@ int main(int argc, char *argv[])
 
         if (verbose)
             fprintf(stdout, "Converting...\n");
+
+        if (!output_filename) {
+            out = stdout;
+        } else {
+            static const char tmpl_name[] = ".xm2nes.XXXXXX";
+            const char *slash = strrchr(output_filename, '/');
+            size_t dir_len = slash ? (size_t)(slash - output_filename) + 1 : 0;
+            size_t tlen = dir_len + sizeof(tmpl_name);
+            int tmp_fd;
+            struct stat st;
+            mode_t target_mode;
+            if (lstat(output_filename, &st) == 0) {
+                if (!S_ISREG(st.st_mode)) {
+                    fprintf(stderr, "xm2nes: refusing to overwrite non-regular file `%s'\n", output_filename);
+                    xm_destroy(&xm);
+                    return(1);
+                }
+                target_mode = st.st_mode & 0777;
+            } else if (errno == ENOENT) {
+                mode_t mask = umask(0);
+                umask(mask);
+                target_mode = (mode_t)(0666 & ~mask);
+            } else {
+                fprintf(stderr, "xm2nes: failed to inspect `%s'\n", output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
+            tmp_output_filename = (char *)malloc(tlen);
+            if (!tmp_output_filename) {
+                fprintf(stderr, "xm2nes: out of memory\n");
+                xm_destroy(&xm);
+                return(1);
+            }
+            if (dir_len > 0)
+                memcpy(tmp_output_filename, output_filename, dir_len);
+            memcpy(tmp_output_filename + dir_len, tmpl_name, sizeof(tmpl_name));
+            tmp_fd = mkstemp(tmp_output_filename);
+            if (tmp_fd < 0) {
+                fprintf(stderr, "xm2nes: failed to create temporary file for `%s'\n", output_filename);
+                free(tmp_output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
+            if (fchmod(tmp_fd, target_mode) != 0) {
+                fprintf(stderr, "xm2nes: failed to set permissions on temporary file `%s'\n", tmp_output_filename);
+                close(tmp_fd);
+                remove(tmp_output_filename);
+                free(tmp_output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
+            out = fdopen(tmp_fd, "w");
+            if (!out) {
+                fprintf(stderr, "xm2nes: failed to open temporary file `%s' for writing\n", tmp_output_filename);
+                close(tmp_fd);
+                remove(tmp_output_filename);
+                free(tmp_output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
+        }
 
         {
             const char *begin;
@@ -358,18 +467,53 @@ int main(int argc, char *argv[])
                     len = last_dot - begin;
             }
             prefix = (char *)malloc(len + 2);
-            prefix[len] = '_';
-            prefix[len+1] = '\0';
-            strncpy(prefix, begin, len);
-            options.label_prefix = prefix;
+            if (!prefix) {
+                fprintf(stderr, "xm2nes: out of memory\n");
+                ret = -1;
+            } else {
+                prefix[len] = '_';
+                prefix[len+1] = '\0';
+                strncpy(prefix, begin, len);
+                options.label_prefix = prefix;
+                options.input_filename = input_filename;
 
-            fprintf(stdout, "; Generated from %s by %s\n", input_filename, program_version);
-            convert_xm_to_nes(&xm, &options, out);
+                ret = convert_xm_to_nes(&xm, &options, out);
 
-            free(prefix);
+                free(prefix);
+            }
         }
-        if (output_filename)
-            fclose(out);
+
+        if (output_filename) {
+            int io_err = ferror(out);
+            if (fclose(out) != 0)
+                io_err = 1;
+            if (ret != 0 || io_err) {
+                if (io_err && ret == 0)
+                    fprintf(stderr, "xm2nes: failed to write `%s'\n", output_filename);
+                remove(tmp_output_filename);
+                free(tmp_output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
+            if (rename(tmp_output_filename, output_filename) != 0) {
+                fprintf(stderr, "xm2nes: failed to publish `%s'\n", output_filename);
+                remove(tmp_output_filename);
+                free(tmp_output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
+            free(tmp_output_filename);
+        } else {
+            int io_err = ferror(out);
+            if (fflush(out) != 0)
+                io_err = 1;
+            if (ret != 0 || io_err) {
+                if (io_err && ret == 0)
+                    fprintf(stderr, "xm2nes: failed to write output\n");
+                xm_destroy(&xm);
+                return(1);
+            }
+        }
 
         if (verbose)
             fprintf(stdout, "Done.\n");

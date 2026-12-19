@@ -84,7 +84,10 @@ doc: xm2nes-refentry.docbook
 	xsltproc "$$XSLDIR/html/docbook.xsl" $< > doc/index.html; \
 	echo "Documentation generated."
 
+test: xm2nes
+	python3 tests/test_xm2nes.py
+
 clean:
 	rm -f $(OBJS) xm2nes xm2nes.exe
 
-.PHONY: clean install uninstall doc
+.PHONY: clean install uninstall doc test
