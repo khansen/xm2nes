@@ -817,9 +817,8 @@ int convert_xm_to_nes(const struct xm *xm,
         if ((unused_channels & (1 << chn)) || chn >= 5)
             continue;
         for (i = 0; i < unique_pattern_count[chn]; ++i) {
-            char label[256];
-            sprintf(label, "%schn%d_ptn%d", options->label_prefix, chn, i);
-            print_chunk(out, label, converted_data[chn][i], converted_size[chn][i], 16);
+            fprintf(out, "%schn%d_ptn%d:\n", options->label_prefix, chn, i);
+            print_chunk(out, NULL, converted_data[chn][i], converted_size[chn][i], 16);
         }
     }
 

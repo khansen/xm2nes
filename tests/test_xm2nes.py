@@ -203,25 +203,45 @@ def test_malformed_note_rejected() -> None:
         leftovers = [f for f in os.listdir(td) if ".tmp." in f or f.startswith(".xm2nes.")]
         assert not leftovers, f"Leftover temp files after success: {leftovers}"
 
-        # 7. Reject malformed XM headers with song_length > 256 or pattern_count > 256!
+        # 7. Reject malformed XM headers with song_length > 256 or pattern_count > 256
+        #    (including truncated files declaring 257 patterns with only 1 on disk — must NOT abort!)
         xm_len257 = bytearray(build_minimal_xm([(8, {(0, 0): (36, 1, 0, 0, 0)})]))
         struct.pack_into("<H", xm_len257, 64, 257)  # song_length = 257
         xm_len257_p = os.path.join(td, "songlen_257.xm")
         open(xm_len257_p, "wb").write(xm_len257)
         res_l257 = run_xm2nes(["--channels=0,1,2,3,4", xm_len257_p])
-        assert res_l257.returncode != 0 and res_l257.stdout == "", (
-            f"Expected song_length=257 to be rejected: rc={res_l257.returncode} err={res_l257.stderr!r}"
+        assert res_l257.returncode == 1 and res_l257.stdout == "", (
+            f"Expected song_length=257 to exit 1 cleanly: rc={res_l257.returncode} err={res_l257.stderr!r}"
         )
-        assert "song length" in res_l257.stderr and "257" in res_l257.stderr
+
+        xm_pat257_trunc = bytearray(build_minimal_xm([(8, {(0, 0): (36, 1, 0, 0, 0)})]))
+        struct.pack_into("<H", xm_pat257_trunc, 70, 257)  # declares 257 patterns, only 1 present
+        xm_pat257_trunc_p = os.path.join(td, "patcount_257_trunc.xm")
+        open(xm_pat257_trunc_p, "wb").write(xm_pat257_trunc)
+        res_p257t = run_xm2nes(["--channels=0,1,2,3,4", xm_pat257_trunc_p])
+        assert res_p257t.returncode == 1 and res_p257t.stdout == "", (
+            f"Expected truncated pattern_count=257 to exit 1 cleanly (no abort): rc={res_p257t.returncode} err={res_p257t.stderr!r}"
+        )
 
         xm_pat257 = build_minimal_xm([(1, {}) for _ in range(257)], order=[0])
         xm_pat257_p = os.path.join(td, "patcount_257.xm")
         open(xm_pat257_p, "wb").write(xm_pat257)
         res_p257 = run_xm2nes(["--channels=0,1,2,3,4", xm_pat257_p])
-        assert res_p257.returncode != 0 and res_p257.stdout == "", (
-            f"Expected pattern_count=257 to be rejected: rc={res_p257.returncode} err={res_p257.stderr!r}"
+        assert res_p257.returncode == 1 and res_p257.stdout == "", (
+            f"Expected pattern_count=257 to exit 1 cleanly: rc={res_p257.returncode} err={res_p257.stderr!r}"
         )
-        assert "pattern count" in res_p257.stderr and "257" in res_p257.stderr
+
+        # 7b. Long --label-prefix (300 chars) and NAME_MAX input basename must not overflow label buffer!
+        long_prefix = "p" * 300
+        res_lp = run_xm2nes(["--channels=0,1,2,3,4", f"--label-prefix={long_prefix}", xm_good])
+        assert res_lp.returncode == 0, f"Long --label-prefix failed: {res_lp.stderr}"
+        assert f"{long_prefix}_chn0_ptn0:\n" in res_lp.stdout, "Expected full 300-char label prefix in output!"
+        long_in = os.path.join(td, "b" * (name_max - 3) + ".xm")
+        assert len(os.path.basename(long_in)) == name_max
+        open(long_in, "wb").write(build_minimal_xm([(8, {(0, 0): (36, 1, 0, 0, 0)})]))
+        res_li = run_xm2nes(["--channels=0,1,2,3,4", long_in])
+        assert res_li.returncode == 0, f"NAME_MAX input basename failed: {res_li.stderr}"
+        assert f"{'b' * (name_max - 3)}_chn0_ptn0:\n" in res_li.stdout
 
         # 8. Refuse to overwrite special-file destinations (FIFO, symlink, directory)
         fifo_out = os.path.join(td, "out.fifo")

@@ -60,6 +60,8 @@ static int xm_read_header(FILE *fp, struct xm_header *out)
     out->restart_position = read_ushort(fp);
     out->channel_count = read_ushort(fp);
     out->pattern_count = read_ushort(fp);
+    if (out->song_length > 256 || out->pattern_count > 256)
+        return XM_FORMAT_ERROR;
     out->instrument_count = read_ushort(fp);
     out->flags = read_ushort(fp);
     out->default_tempo = read_ushort(fp);
@@ -139,8 +141,13 @@ int xm_read(FILE *fp, struct xm *xm)
     if (ret)
         return ret;
     /* read patterns */
-    xm->patterns = (struct xm_pattern*)malloc(xm->header.pattern_count * sizeof(struct xm_pattern));
-    memset(xm->patterns, 0, xm->header.pattern_count * sizeof(struct xm_pattern));
+    if (xm->header.pattern_count > 0) {
+        xm->patterns = (struct xm_pattern*)calloc(xm->header.pattern_count, sizeof(struct xm_pattern));
+        if (!xm->patterns)
+            return XM_FORMAT_ERROR;
+    } else {
+        xm->patterns = NULL;
+    }
     {
         int i;
         for (i = 0; i < xm->header.pattern_count; ++i) {
