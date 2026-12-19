@@ -658,6 +658,18 @@ int convert_xm_to_nes(const struct xm *xm,
     int order_end_offset;
     int status = 0;
 
+    /* Reject malformed XM header counts above the 256-entry XM order/pattern limit. */
+    if (xm->header.song_length > 256) {
+        fprintf(stderr, "%s: invalid song length %u (expected 0..256)\n",
+                fname, (unsigned int)xm->header.song_length);
+        return -1;
+    }
+    if (xm->header.pattern_count > 256) {
+        fprintf(stderr, "%s: invalid pattern count %u (expected 0..256)\n",
+                fname, (unsigned int)xm->header.pattern_count);
+        return -1;
+    }
+
     /* Preflight-validate all pattern cells (including patterns omitted from the order table). */
     if (validate_xm_patterns(xm, options->input_filename) != 0)
         return -1;

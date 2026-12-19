@@ -124,7 +124,7 @@ def test_malformed_note_rejected() -> None:
         res2 = run_xm2nes(["--channels=0,1,2,3,4", f"--output={out_p}", xm_p])
         assert res2.returncode != 0
         assert open(out_p, "r", encoding="utf-8").read() == sentinel, "Failed conversion clobbered existing output!"
-        leftovers = [f for f in os.listdir(td) if ".tmp." in f]
+        leftovers = [f for f in os.listdir(td) if ".tmp." in f or f.startswith(".xm2nes.")]
         assert not leftovers, f"Leftover temp files: {leftovers}"
 
         # 3. Also reject malformed note (>97) on tonal channel 0!
@@ -177,6 +177,50 @@ def test_malformed_note_rejected() -> None:
         assert open(victim_p, "r", encoding="utf-8").read() == "UNRELATED VICTIM\n", "Symlink target clobbered!"
         assert os.path.islink(sym_p), "Pre-existing sibling symlink was removed!"
         os.unlink(sym_p)
+
+        # 6. Preserve existing output file permissions (e.g. 0600) when replacing,
+        #    and support maximum-length (NAME_MAX = 255 bytes) output filenames!
+        xm_good = os.path.join(td, "good.xm")
+        open(xm_good, "wb").write(build_minimal_xm([(8, {(0, 0): (36, 1, 0, 0, 0)})]))
+        priv_out = os.path.join(td, "private.inc")
+        open(priv_out, "w", encoding="utf-8").write("; OLD PRIVATE\n")
+        os.chmod(priv_out, 0o600)
+        res_priv = run_xm2nes(["--channels=0,1,2,3,4", f"--output={priv_out}", xm_good])
+        assert res_priv.returncode == 0 and res_priv.stdout == "", f"Private output replace failed: {res_priv.stderr}"
+        assert (os.stat(priv_out).st_mode & 0o777) == 0o600, (
+            f"Expected preserved mode 0600, got {oct(os.stat(priv_out).st_mode & 0o777)}"
+        )
+
+        # Maximum-length filename (255 bytes on POSIX/APFS/ext4)
+        name_max = os.pathconf(td, "PC_NAME_MAX")
+        long_name = "a" * (name_max - 4) + ".inc"
+        assert len(long_name) == name_max
+        long_out = os.path.join(td, long_name)
+        res_long = run_xm2nes(["--channels=0,1,2,3,4", f"--output={long_out}", xm_good])
+        assert res_long.returncode == 0 and res_long.stdout == "", f"NAME_MAX output failed: {res_long.stderr}"
+        assert os.path.isfile(long_out) and "; Generated from " in open(long_out, encoding="utf-8").read()
+        leftovers = [f for f in os.listdir(td) if ".tmp." in f or f.startswith(".xm2nes.")]
+        assert not leftovers, f"Leftover temp files after success: {leftovers}"
+
+        # 7. Reject malformed XM headers with song_length > 256 or pattern_count > 256!
+        xm_len257 = bytearray(build_minimal_xm([(8, {(0, 0): (36, 1, 0, 0, 0)})]))
+        struct.pack_into("<H", xm_len257, 64, 257)  # song_length = 257
+        xm_len257_p = os.path.join(td, "songlen_257.xm")
+        open(xm_len257_p, "wb").write(xm_len257)
+        res_l257 = run_xm2nes(["--channels=0,1,2,3,4", xm_len257_p])
+        assert res_l257.returncode != 0 and res_l257.stdout == "", (
+            f"Expected song_length=257 to be rejected: rc={res_l257.returncode} err={res_l257.stderr!r}"
+        )
+        assert "song length" in res_l257.stderr and "257" in res_l257.stderr
+
+        xm_pat257 = build_minimal_xm([(1, {}) for _ in range(257)], order=[0])
+        xm_pat257_p = os.path.join(td, "patcount_257.xm")
+        open(xm_pat257_p, "wb").write(xm_pat257)
+        res_p257 = run_xm2nes(["--channels=0,1,2,3,4", xm_pat257_p])
+        assert res_p257.returncode != 0 and res_p257.stdout == "", (
+            f"Expected pattern_count=257 to be rejected: rc={res_p257.returncode} err={res_p257.stderr!r}"
+        )
+        assert "pattern count" in res_p257.stderr and "257" in res_p257.stderr
     print("PASS test_malformed_note_rejected")
 
 

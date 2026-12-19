@@ -387,16 +387,22 @@ int main(int argc, char *argv[])
         if (!output_filename) {
             out = stdout;
         } else {
-            size_t tlen = strlen(output_filename) + 16;
+            static const char tmpl_name[] = ".xm2nes.XXXXXX";
+            const char *slash = strrchr(output_filename, '/');
+            size_t dir_len = slash ? (size_t)(slash - output_filename) + 1 : 0;
+            size_t tlen = dir_len + sizeof(tmpl_name);
             int tmp_fd;
-            mode_t mask;
+            struct stat st;
+            mode_t target_mode;
             tmp_output_filename = (char *)malloc(tlen);
             if (!tmp_output_filename) {
                 fprintf(stderr, "xm2nes: out of memory\n");
                 xm_destroy(&xm);
                 return(1);
             }
-            snprintf(tmp_output_filename, tlen, "%s.tmp.XXXXXX", output_filename);
+            if (dir_len > 0)
+                memcpy(tmp_output_filename, output_filename, dir_len);
+            memcpy(tmp_output_filename + dir_len, tmpl_name, sizeof(tmpl_name));
             tmp_fd = mkstemp(tmp_output_filename);
             if (tmp_fd < 0) {
                 fprintf(stderr, "xm2nes: failed to create temporary file for `%s'\n", output_filename);
@@ -404,9 +410,34 @@ int main(int argc, char *argv[])
                 xm_destroy(&xm);
                 return(1);
             }
-            mask = umask(0);
-            umask(mask);
-            (void)fchmod(tmp_fd, 0666 & ~mask);
+            if (lstat(output_filename, &st) == 0) {
+                if (S_ISREG(st.st_mode)) {
+                    target_mode = st.st_mode & 0777;
+                } else {
+                    mode_t mask = umask(0);
+                    umask(mask);
+                    target_mode = (mode_t)(0666 & ~mask);
+                }
+            } else if (errno == ENOENT) {
+                mode_t mask = umask(0);
+                umask(mask);
+                target_mode = (mode_t)(0666 & ~mask);
+            } else {
+                fprintf(stderr, "xm2nes: failed to inspect `%s'\n", output_filename);
+                close(tmp_fd);
+                remove(tmp_output_filename);
+                free(tmp_output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
+            if (fchmod(tmp_fd, target_mode) != 0) {
+                fprintf(stderr, "xm2nes: failed to set permissions on temporary file `%s'\n", tmp_output_filename);
+                close(tmp_fd);
+                remove(tmp_output_filename);
+                free(tmp_output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
             out = fdopen(tmp_fd, "w");
             if (!out) {
                 fprintf(stderr, "xm2nes: failed to open temporary file `%s' for writing\n", tmp_output_filename);
