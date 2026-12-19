@@ -5,3 +5,12 @@ See INSTALL for installation instructions.
 
 See doc/index.html for documentation, or do "man xm2nes" after
 installation.
+
+Run "make test" with Python 3 to build xm2nes and run the converter tests.
+CI also checks installation and removal on Ubuntu and macOS, then runs
+the tests with Clang's address and undefined behavior sanitizers on Linux.
+
+The installed converter must reproduce all eleven song includes from the
+nesdev revision pinned in .github/workflows/ci.yml. For intentional output
+changes, review the generated differences and update the pin once the
+new includes have been accepted.
