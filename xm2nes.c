@@ -81,18 +81,50 @@ static void print_chunk(FILE *out, const char *label,
   Finds the patterns that are actually used, according to the
   pattern order table.
  */
-static void find_used_patterns(int song_length, const unsigned char *order_table,
-                               int **used_set)
+static int find_used_patterns(int song_length, const unsigned char *order_table,
+                              int **used_set)
 {
     int i;
     int bits_in_int = sizeof(int) * 8;
-    int set_size_in_bytes = ((song_length + bits_in_int-1) / bits_in_int) * sizeof(int);
+    int max_patterns = song_length > 256 ? song_length : 256;
+    int set_size_in_bytes = ((max_patterns + bits_in_int-1) / bits_in_int) * sizeof(int);
     *used_set = (int *)malloc(set_size_in_bytes);
+    if (!*used_set)
+        return -1;
     memset(*used_set, 0, set_size_in_bytes);
     for (i = 0; i < song_length; ++i) {
         int j = order_table[i];
         (*used_set)[j / bits_in_int] |= 1 << (j & (bits_in_int-1));
     }
+    return 0;
+}
+
+static int validate_xm_patterns(const struct xm *xm, const char *input_filename)
+{
+    const char *fname = input_filename ? input_filename : "<input>";
+    int pi;
+    for (pi = 0; pi < xm->header.pattern_count; ++pi) {
+        const struct xm_pattern *pattern = &xm->patterns[pi];
+        int row;
+        for (row = 0; row < pattern->row_count; ++row) {
+            int chn;
+            const struct xm_pattern_slot *row_slots = &pattern->data[row * xm->header.channel_count];
+            for (chn = 0; chn < xm->header.channel_count; ++chn) {
+                const struct xm_pattern_slot *n = &row_slots[chn];
+                if (n->note > XM_KEY_OFF_NOTE) {
+                    fprintf(stderr, "%s: pattern %d, row %d, channel %d: invalid note 0x%.2X (expected 0..97)\n",
+                            fname, pi, row, chn, n->note);
+                    return -1;
+                }
+                if (n->instrument > XM_MAX_INSTRUMENT) {
+                    fprintf(stderr, "%s: pattern %d, row %d, channel %d: invalid instrument %d (expected 0..128)\n",
+                            fname, pi, row, chn, n->instrument);
+                    return -1;
+                }
+            }
+        }
+    }
+    return 0;
 }
 
 /**
@@ -611,21 +643,26 @@ int convert_xm_to_nes(const struct xm *xm,
                       const struct xm2nes_options *options,
                       FILE *out)
 {
+    const char *fname = (options && options->input_filename) ? options->input_filename : "<input>";
     int chn;
     int unused_channels;
-    int *used_patterns_set;
-    unsigned char **unique_pattern_indexes;
-    int *unique_pattern_count;
-    unsigned char ***converted_data;
-    int **converted_size;
-    unsigned char *order_data;
-    int *order_data_size;
+    int *used_patterns_set = NULL;
+    unsigned char **unique_pattern_indexes = NULL;
+    int *unique_pattern_count = NULL;
+    unsigned char ***converted_data = NULL;
+    int **converted_size = NULL;
+    unsigned char *order_data = NULL;
+    int *order_data_size = NULL;
     int song_length;
     int order_start_offset;
     int order_end_offset;
     int status = 0;
 
-    if (xm->header.song_length == 0) {
+    /* Preflight-validate all pattern cells (including patterns omitted from the order table). */
+    if (validate_xm_patterns(xm, options->input_filename) != 0)
+        return -1;
+
+    if (xm->header.song_length == 0 || xm->header.channel_count == 0) {
         if (options->input_filename && options->program_version)
             fprintf(out, "; Generated from %s by %s\n", options->input_filename, options->program_version);
         return 0;
@@ -641,6 +678,17 @@ int convert_xm_to_nes(const struct xm *xm,
         order_start_offset = order_end_offset;
     song_length = order_end_offset - order_start_offset + 1;
 
+    {
+        int i;
+        for (i = order_start_offset; i <= order_end_offset; ++i) {
+            if (xm->header.pattern_order_table[i] >= xm->header.pattern_count) {
+                fprintf(stderr, "%s: order %d references out-of-range pattern %d (pattern count %d)\n",
+                        fname, i, xm->header.pattern_order_table[i], xm->header.pattern_count);
+                return -1;
+            }
+        }
+    }
+
     unused_channels = 0;
     unique_pattern_indexes = (unsigned char **)calloc(xm->header.channel_count, sizeof(unsigned char *));
     unique_pattern_count = (int *)calloc(xm->header.channel_count, sizeof(int));
@@ -648,9 +696,19 @@ int convert_xm_to_nes(const struct xm *xm,
     converted_size = (int **)calloc(xm->header.channel_count, sizeof(int *));
     order_data = (unsigned char *)malloc(xm->header.channel_count * song_length * sizeof(unsigned char));
     order_data_size = (int *)calloc(xm->header.channel_count, sizeof(int));
+    if (!unique_pattern_indexes || !unique_pattern_count || !converted_data
+        || !converted_size || !order_data || !order_data_size) {
+        fprintf(stderr, "%s: out of memory allocating conversion tables\n", fname);
+        status = -1;
+        goto cleanup;
+    }
 
     /* Step 1. Find the patterns that are actually used. */
-    find_used_patterns(song_length, xm->header.pattern_order_table + order_start_offset, &used_patterns_set);
+    if (find_used_patterns(song_length, xm->header.pattern_order_table + order_start_offset, &used_patterns_set) != 0) {
+        fprintf(stderr, "%s: out of memory allocating used pattern set\n", fname);
+        status = -1;
+        goto cleanup;
+    }
 
     /* Step 2. Find and convert all unique patterns into memory before writing output. */
     for (chn = 0; chn < xm->header.channel_count; ++chn) {
@@ -661,6 +719,11 @@ int convert_xm_to_nes(const struct xm *xm,
         }
 
 	unique_pattern_indexes[chn] = (unsigned char *)malloc(xm->header.pattern_count * sizeof(unsigned char));
+        if (!unique_pattern_indexes[chn]) {
+            fprintf(stderr, "%s: out of memory allocating pattern index table for channel %d\n", fname, chn);
+            status = -1;
+            goto cleanup;
+        }
 	find_unique_patterns_for_channel(xm, chn, used_patterns_set,
                                          unique_pattern_indexes[chn], &unique_pattern_count[chn]);
 
@@ -694,6 +757,11 @@ int convert_xm_to_nes(const struct xm *xm,
 
         converted_data[chn] = (unsigned char **)calloc(unique_pattern_count[chn], sizeof(unsigned char *));
         converted_size[chn] = (int *)calloc(unique_pattern_count[chn], sizeof(int));
+        if (!converted_data[chn] || !converted_size[chn]) {
+            fprintf(stderr, "%s: out of memory allocating converted pattern buffers for channel %d\n", fname, chn);
+            status = -1;
+            goto cleanup;
+        }
 
 	for (i = 0; i < unique_pattern_count[chn]; ++i) {
             int pi = unique_pattern_indexes[chn][i];
@@ -755,14 +823,17 @@ int convert_xm_to_nes(const struct xm *xm,
 
 cleanup:
     for (chn = 0; chn < xm->header.channel_count; ++chn) {
-        if (converted_data[chn]) {
+        if (converted_data && converted_data[chn]) {
             int i;
-            for (i = 0; i < unique_pattern_count[chn]; ++i)
+            int cnt = unique_pattern_count ? unique_pattern_count[chn] : 0;
+            for (i = 0; i < cnt; ++i)
                 free(converted_data[chn][i]);
             free(converted_data[chn]);
         }
-        free(converted_size[chn]);
-        free(unique_pattern_indexes[chn]);
+        if (converted_size)
+            free(converted_size[chn]);
+        if (unique_pattern_indexes)
+            free(unique_pattern_indexes[chn]);
     }
     free(converted_data);
     free(converted_size);

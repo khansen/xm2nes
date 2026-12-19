@@ -22,6 +22,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "xm2nes.h"
@@ -386,17 +387,31 @@ int main(int argc, char *argv[])
         if (!output_filename) {
             out = stdout;
         } else {
-            size_t tlen = strlen(output_filename) + 32;
+            size_t tlen = strlen(output_filename) + 16;
+            int tmp_fd;
+            mode_t mask;
             tmp_output_filename = (char *)malloc(tlen);
             if (!tmp_output_filename) {
                 fprintf(stderr, "xm2nes: out of memory\n");
                 xm_destroy(&xm);
                 return(1);
             }
-            snprintf(tmp_output_filename, tlen, "%s.tmp.%ld", output_filename, (long)getpid());
-            out = fopen(tmp_output_filename, "wt");
+            snprintf(tmp_output_filename, tlen, "%s.tmp.XXXXXX", output_filename);
+            tmp_fd = mkstemp(tmp_output_filename);
+            if (tmp_fd < 0) {
+                fprintf(stderr, "xm2nes: failed to create temporary file for `%s'\n", output_filename);
+                free(tmp_output_filename);
+                xm_destroy(&xm);
+                return(1);
+            }
+            mask = umask(0);
+            umask(mask);
+            (void)fchmod(tmp_fd, 0666 & ~mask);
+            out = fdopen(tmp_fd, "w");
             if (!out) {
-                fprintf(stderr, "xm2nes: failed to open `%s' for writing\n", tmp_output_filename);
+                fprintf(stderr, "xm2nes: failed to open temporary file `%s' for writing\n", tmp_output_filename);
+                close(tmp_fd);
+                remove(tmp_output_filename);
                 free(tmp_output_filename);
                 xm_destroy(&xm);
                 return(1);
@@ -425,15 +440,20 @@ int main(int argc, char *argv[])
                     len = last_dot - begin;
             }
             prefix = (char *)malloc(len + 2);
-            prefix[len] = '_';
-            prefix[len+1] = '\0';
-            strncpy(prefix, begin, len);
-            options.label_prefix = prefix;
-            options.input_filename = input_filename;
+            if (!prefix) {
+                fprintf(stderr, "xm2nes: out of memory\n");
+                ret = -1;
+            } else {
+                prefix[len] = '_';
+                prefix[len+1] = '\0';
+                strncpy(prefix, begin, len);
+                options.label_prefix = prefix;
+                options.input_filename = input_filename;
 
-            ret = convert_xm_to_nes(&xm, &options, out);
+                ret = convert_xm_to_nes(&xm, &options, out);
 
-            free(prefix);
+                free(prefix);
+            }
         }
 
         if (output_filename) {

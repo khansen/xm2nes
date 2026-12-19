@@ -133,6 +133,50 @@ def test_malformed_note_rejected() -> None:
         res3 = run_xm2nes(["--channels=0,1,2,3,4", xm_tonal_bad])
         assert res3.returncode != 0 and res3.stdout == ""
         assert "pattern 0" in res3.stderr and "row 3" in res3.stderr and "channel 0" in res3.stderr
+
+        # 4. Also reject malformed note ($80) and instrument (129) in patterns omitted from the order table!
+        xm_unused_bad = os.path.join(td, "unused_bad_note.xm")
+        open(xm_unused_bad, "wb").write(
+            build_minimal_xm(
+                [
+                    (8, {(0, 0): (36, 1, 0, 0, 0)}),
+                    (8, {(5, 4): (0x80, 0, 0, 0, 0)}),
+                ],
+                order=[0],
+            )
+        )
+        res4 = run_xm2nes(["--channels=0,1,2,3,4", xm_unused_bad])
+        assert res4.returncode != 0 and res4.stdout == "", (
+            f"Expected unreferenced pattern with $80 note to fail: rc={res4.returncode} out={res4.stdout!r}"
+        )
+        assert xm_unused_bad in res4.stderr and "pattern 1" in res4.stderr and "row 5" in res4.stderr and "channel 4" in res4.stderr
+
+        xm_unused_bad_inst = os.path.join(td, "unused_bad_inst.xm")
+        open(xm_unused_bad_inst, "wb").write(
+            build_minimal_xm(
+                [
+                    (8, {(0, 0): (36, 1, 0, 0, 0)}),
+                    (8, {(2, 1): (48, 129, 0, 0, 0)}),
+                ],
+                order=[0],
+            )
+        )
+        res5 = run_xm2nes(["--channels=0,1,2,3,4", xm_unused_bad_inst])
+        assert res5.returncode != 0 and res5.stdout == ""
+        assert "pattern 1" in res5.stderr and "row 2" in res5.stderr and "channel 1" in res5.stderr
+
+        # 5. Exclusive temp file creation: pre-existing sibling symlinks (including PID-named)
+        #    must never be followed or truncated on failure or success!
+        victim_p = os.path.join(td, "victim.txt")
+        open(victim_p, "w", encoding="utf-8").write("UNRELATED VICTIM\n")
+        sym_p = f"{out_p}.tmp.{os.getpid()}"
+        os.symlink(victim_p, sym_p)
+        res_sym = run_xm2nes(["--channels=0,1,2,3,4", f"--output={out_p}", xm_p])
+        assert res_sym.returncode != 0
+        assert open(out_p, "r", encoding="utf-8").read() == sentinel, "Existing output clobbered!"
+        assert open(victim_p, "r", encoding="utf-8").read() == "UNRELATED VICTIM\n", "Symlink target clobbered!"
+        assert os.path.islink(sym_p), "Pre-existing sibling symlink was removed!"
+        os.unlink(sym_p)
     print("PASS test_malformed_note_rejected")
 
 
