@@ -188,6 +188,36 @@ static void calculate_order_table_for_channel(
 
 static int min(int a, int b) { return a < b ? a : b; }
 
+/* XM levels include 64, which would wrap to zero in a four-bit command. */
+static unsigned char gb_volume(unsigned char level)
+{
+    return min(level >> 2, 15);
+}
+
+static unsigned char volume_column_command(unsigned char value)
+{
+    if (value >= 0x10 && value <= 0x50)
+        return SET_VOLUME_COMMAND_BASE | gb_volume(value - 0x10);
+    if (value >= 0xc0 && value < 0xd0) {
+        if (value < 0xc4)
+            return PAN_LEFT_COMMAND;
+        if (value < 0xcc)
+            return PAN_CENTER_COMMAND;
+        return PAN_RIGHT_COMMAND;
+    }
+    return 0;
+}
+
+static int should_emit_effect(const struct xm_pattern_slot *n,
+                              unsigned char last_type, unsigned char last_param)
+{
+    /* Panning, channel volume and global volume take absolute values, including zero. */
+    if (n->effect_type == 0x8 || n->effect_type == 0xC || n->effect_type == 0x10)
+        return 1;
+    return n->effect_type != 0 && (n->effect_type != last_type
+        || (n->effect_param != 0 && n->effect_param != last_param));
+}
+
 /**
   Converts the \a channel of the given \a pattern to Game Boy format.
 */
@@ -198,98 +228,51 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
     unsigned char lastinstr = 0xFF;
     unsigned char lastefftype = 0x00;
     unsigned char lasteffparam = 0x00;
+    enum { INHERITED, OTHER, VOLUME_EFFECT } effect = INHERITED;
     const struct xm_pattern_slot *slots = &pattern->data[channel];
     int row;
-    int sz = 1024;
+    /* Row count, one flag byte per group, then at most 1 volume, 2 instrument,
+       2 effect and 2 note/release bytes per row. */
+    int sz = 1 + (pattern->row_count + 7) / 8 + 7 * pattern->row_count;
     unsigned char *data = (unsigned char *)malloc(sz);
     int pos = 0;
     data[pos++] = pattern->row_count;
     /* process channel in 8-row chunks */
     for (row = 0; row < pattern->row_count; row += 8) {
         int i;
-        int count;
-        unsigned char copy[3];
-        unsigned char flags = 0;
-        copy[0] = lastinstr;
-        copy[1] = lastefftype;
-        copy[2] = lasteffparam;
-        count = min(8, pattern->row_count - row);
-        /* First pass: calculate active rows byte */
+        int count = min(8, pattern->row_count - row);
+        /* Fill the row mask from the commands actually emitted. */
+        int flags_pos = pos++;
+        data[flags_pos] = 0;
         for (i = 0; i < count; ++i) {
             const struct xm_pattern_slot *n = &slots[(row+i)*channel_count];
-            if (n->note != 0) {
-                flags |= 1 << i;
-            }
-
-            if (n->effect_type == 0 && lastefftype != 0) {
-                /* Effect will be cleared */
-                flags |= 1 << i;
-            }
-
-            if ((n->instrument != 0) && (n->instrument != lastinstr)) {
-                lastinstr = n->instrument;
-                flags |= 1 << i;
-                /* setting instrument resets effect */
-                lastefftype = 0;
-                lasteffparam = 0;
-            }
-
-            if (n->volume != 0) {
-                if (((n->volume >= 0x10) && (n->volume < 0x50)) /* set volume */
-                    || ((n->volume >= 0xc0) && (n->volume < 0xd0)) /* set panning */) {
-                    flags |= 1 << i;
-                }
-            }
-
-            if (n->effect_type != 0 && ((n->effect_type != lastefftype)
-                || ((n->effect_param != lasteffparam) && (n->effect_param != 0)))) {
-                if (n->effect_param != 0)
-                    lasteffparam = n->effect_param;
-                flags |= 1 << i;
-            }
-            lastefftype = n->effect_type;
-        }
-        data[pos++] = flags;
-
-        /* Second pass: the actual note+effect data for these 8 rows */
-        /* Note that the conditions for outputting data should exactly
-           match those in the first pass! */
-        lastinstr = copy[0];
-        lastefftype = copy[1];
-        lasteffparam = copy[2];
-        for (i = 0; i < count; ++i) {
-            const struct xm_pattern_slot *n = &slots[(row+i)*channel_count];
-            if (!(flags & (1 << i))) {
-                lastefftype = n->effect_type;
-                continue;
-            }
+            unsigned char volume = volume_column_command(n->volume);
+            int held_volume = !n->note && (volume & 0xF0) == SET_VOLUME_COMMAND_BASE;
+            int row_pos = pos;
 
             switch (channel) {
                 case 0:
                 case 1:
                 case 2:
                 case 3:
-                if (n->volume != 0) {
-                    if ((n->volume >= 0x10) && (n->volume < 0x50)) {
-                        /* set new channel volume */
-                        data[pos++] = SET_VOLUME_COMMAND_BASE | ((n->volume - 0x10) >> 2);
-                    } else if ((n->volume >= 0xc0) && (n->volume < 0xd0)) {
-                        /* set panning */
-                        if (n->volume < 0xc4)
-                            data[pos++] = PAN_LEFT_COMMAND;
-                        else if (n->volume < 0xcc)
-                            data[pos++] = PAN_CENTER_COMMAND;
-                        else
-                            data[pos++] = PAN_RIGHT_COMMAND;
-                    } else {
-                        fprintf(stderr, "ignoring volume value %2x in channel %d, row %d\n",
-                            n->volume, channel, row+i);
-                    }
+                if (volume) {
+                    data[pos++] = volume;
+                } else if (n->volume != 0) {
+                    fprintf(stderr, "ignoring volume value %2x in channel %d, row %d\n",
+                        n->volume, channel, row+i);
                 }
 
-                if (n->effect_type == 0 && lastefftype != 0) {
-                    /* Clear effect */
+                /* Patterns can inherit a cut or slide, even after blank rows.
+                   Clear it for Cxx or a held full-volume command. Keep legacy
+                   lower-volume rows unchanged unless a cut or slide is known. */
+                if ((lastefftype && !n->effect_type)
+                    || (n->effect_type == 0xC && (lastefftype || effect == INHERITED))
+                    || (held_volume && (effect == VOLUME_EFFECT
+                        || (effect == INHERITED && n->volume == 0x50))
+                        && (!n->effect_type || n->effect_type == 8
+                            || n->effect_type == 0xF || n->effect_type == 0x10))) {
                     data[pos++] = SET_EFFECT_COMMAND_BASE;
+                    effect = OTHER;
                 }
 
                 if (n->instrument && (n->instrument != lastinstr)) {
@@ -303,10 +286,10 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
                     /* setting instrument resets effect */
                     lastefftype = 0;
                     lasteffparam = 0;
+                    effect = OTHER;
                 }
 
-                if (n->effect_type != 0 && ((n->effect_type != lastefftype)
-                    || ((n->effect_param != lasteffparam) && (n->effect_param != 0)))) {
+                if (should_emit_effect(n, lastefftype, lasteffparam)) {
                     switch (n->effect_type) {
                         case 0x1:
                         case 0x2:
@@ -319,6 +302,7 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
                             unsigned char tp = n->effect_type;
                             if (tp == 0xA)
                                 tp = 6; /* volume slide mapped to 6 */
+                            effect = tp == 6 ? VOLUME_EFFECT : OTHER;
                             data[pos++] = SET_EFFECT_COMMAND_BASE | tp;
                             if (n->effect_param != 0)
                                 lasteffparam = n->effect_param;
@@ -336,16 +320,18 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
                         break;
 
                         case 0xC:
-                        data[pos++] = SET_VOLUME_COMMAND_BASE | (n->effect_param >> 2);
+                        data[pos++] = SET_VOLUME_COMMAND_BASE | gb_volume(n->effect_param);
                         break;
 
                         case 0xE:
                         switch ((n->effect_param & 0xF0) >> 4) {
                             case 0x8: /* pulse modulation */
+                                effect = OTHER;
                                 data[pos++] = SET_EFFECT_COMMAND_BASE | 9;
                                 data[pos++] = n->effect_param & 0x0F;
                                 break;
                             case 0xC: /* note cut */
+                                effect = VOLUME_EFFECT;
                                 data[pos++] = SET_EFFECT_COMMAND_BASE | 8;
                                 data[pos++] = n->effect_param & 0x0F;
                                 break;
@@ -367,7 +353,7 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
 
                         case 0x10:
                         data[pos++] = SET_GLOBAL_VOL_COMMAND;
-                        data[pos++] = (n->effect_param < 0x40 ? n->effect_param : 0x3f) >> 2;
+                        data[pos++] = gb_volume(n->effect_param);
                         break;
 
                         default:
@@ -376,14 +362,22 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
                         break;
                     }
                 }
-                lastefftype = n->effect_type;
+                /* Cxx leaves no ongoing effect to clear on the next row. */
+                lastefftype = n->effect_type == 0xC ? 0 : n->effect_type;
+
+                if (pos == row_pos && !n->note)
+                    continue;
+                data[flags_pos] |= 1 << i;
 
                 if (n->note != 0) {
                     if (n->note == 0x61) {
-                    data[pos++] = RELEASE_COMMAND;
-                    data[pos++] = END_ROW_COMMAND;
+                        data[pos++] = RELEASE_COMMAND;
+                        data[pos++] = END_ROW_COMMAND;
                     } else {
-                        data[pos++] = n->note + instr_map[lastinstr-1].transpose;
+                        int transpose = 0;
+                        if (lastinstr != 0xFF)
+                            transpose = instr_map[lastinstr-1].transpose;
+                        data[pos++] = n->note + transpose;
                         if (data[pos-1] >= 0x80) {
                             fprintf(stderr, "note overflow in pattern %d, channel %d, row %d\n",
                                 pi, channel, row+i);
