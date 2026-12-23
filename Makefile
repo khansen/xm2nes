@@ -27,6 +27,7 @@ doc: xm2gba-refentry.docbook
 	xsltproc $(docbookxsldir)/html/docbook.xsl $< > doc/index.html
 
 test: xm2gba
+	python3 tests/test_commands.py
 	python3 tests/test_volume.py
 
 clean:
