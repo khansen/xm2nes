@@ -29,7 +29,7 @@ struct xm2gb_options {
     int order_end_offset;
 };
 
-void convert_xm_to_gb(const struct xm *,
+int convert_xm_to_gb(const struct xm *,
                        const struct xm2gb_options *,
                        FILE *);
 
