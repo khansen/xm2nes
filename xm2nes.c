@@ -279,6 +279,49 @@ static void calculate_order_table_for_channel(
 
 static int min(int a, int b) { return a < b ? a : b; }
 
+/* XM levels include 64, which would wrap to zero in a four-bit command. */
+static unsigned char nes_volume(unsigned char level)
+{
+    return min(level >> 2, 15);
+}
+
+/* Speed and unsupported commands leave the player's current effect running. */
+static int replaces_tonal_effect(const struct xm_pattern_slot *n)
+{
+    if (n->effect_type == 0xE)
+        return (n->effect_param >> 4) == 8 || (n->effect_param >> 4) == 0xC;
+    return (n->effect_type >= 1 && n->effect_type <= 7) || n->effect_type == 0xA;
+}
+
+/* Preserve the DMC stream's row boundaries, including blank rows after
+   speed changes. Volume commands never select or trigger a sample. */
+static unsigned char dmc_row_mask(const struct xm_pattern_slot *slots,
+                                  int stride, int count, unsigned char last_type)
+{
+    unsigned char flags = 0, last_instr = 0xFF, last_param = 0;
+    int i;
+    for (i = 0; i < count; ++i) {
+        const struct xm_pattern_slot *n = &slots[i * stride];
+        if ((n->note && n->note != XM_KEY_OFF_NOTE) || (!n->effect_type && last_type))
+            flags |= 1 << i;
+        if (n->instrument && n->instrument != last_instr) {
+            last_instr = n->instrument;
+            flags |= 1 << i;
+            last_type = last_param = 0;
+        }
+        if (n->volume >= 0x10 && n->volume <= 0x50)
+            fprintf(stderr, "volume channel bytes are ignored for channel 4 (DMC)\n");
+        if (n->effect_type && (n->effect_type != last_type
+            || (n->effect_param && n->effect_param != last_param))) {
+            if (n->effect_param)
+                last_param = n->effect_param;
+            flags |= 1 << i;
+        }
+        last_type = n->effect_type;
+    }
+    return flags;
+}
+
 /**
   Converts the \a channel of the given \a pattern to NES format.
   Returns 0 on success, -1 on validation or allocation error.
@@ -292,6 +335,7 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
     unsigned char lastinstr = 0xFF;
     unsigned char lastefftype = 0x00;
     unsigned char lasteffparam = 0x00;
+    enum { INHERITED, OTHER, VOLUME_EFFECT } effect = INHERITED;
     const struct xm_pattern_slot *slots = &pattern->data[channel];
     const char *fname = input_filename ? input_filename : "<input>";
     int row;
@@ -328,65 +372,20 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
     /* process channel in 8-row chunks */
     for (row = 0; row < pattern->row_count; row += 8) {
         int i;
-        int count;
-        unsigned char copy[3];
-        unsigned char flags = 0;
-        copy[0] = lastinstr;
-        copy[1] = lastefftype;
-        copy[2] = lasteffparam;
-        count = min(8, pattern->row_count - row);
-        /* First pass: calculate active rows byte */
-        for (i = 0; i < count; ++i) {
-            const struct xm_pattern_slot *n = &slots[(row+i)*channel_count];
-            if (n->note != 0 && !(channel == 4 && n->note == XM_KEY_OFF_NOTE)) {
-                flags |= 1 << i;
-            }
-
-            if (n->effect_type == 0 && lastefftype != 0) {
-                /* Effect will be cleared */
-                flags |= 1 << i;
-            }
-
-            if ((n->instrument != 0) && (n->instrument != lastinstr)) {
-                lastinstr = n->instrument;
-                flags |= 1 << i;
-                /* setting instrument resets effect */
-                lastefftype = 0;
-                lasteffparam = 0;
-            }
-
-            if (n->volume != 0) {
-                if ((n->volume >= 0x10) && (n->volume < 0x50) /* set volume */) {
-                    if (channel == 4)
-                       fprintf(stderr, "volume channel bytes are ignored for channel 4 (DMC)\n");
-                    else
-                        flags |= 1 << i;
-                }
-            }
-
-            if (n->effect_type != 0 && ((n->effect_type != lastefftype)
-                || ((n->effect_param != lasteffparam) && (n->effect_param != 0)))) {
-                if (n->effect_param != 0)
-                    lasteffparam = n->effect_param;
-                flags |= 1 << i;
-            }
-            lastefftype = n->effect_type;
-        }
+        int count = min(8, pattern->row_count - row);
+        int flags_pos = pos;
         if (!ensure_capacity(&data, &sz, pos + 1)) {
             free(data);
             return -1;
         }
-        data[pos++] = flags;
-
-        /* Second pass: the actual note+effect data for these 8 rows */
-        /* Note that the conditions for outputting data should exactly
-           match those in the first pass! */
-        lastinstr = copy[0];
-        lastefftype = copy[1];
-        lasteffparam = copy[2];
+        data[pos++] = channel == 4
+            ? dmc_row_mask(&slots[row * channel_count], channel_count, count, lastefftype)
+            : 0;
         for (i = 0; i < count; ++i) {
             const struct xm_pattern_slot *n = &slots[(row+i)*channel_count];
-            if (!(flags & (1 << i))) {
+            int row_pos = pos;
+            int set_volume = n->volume >= 0x10 && n->volume <= 0x50;
+            if (channel == 4 && !(data[flags_pos] & (1 << i))) {
                 lastefftype = n->effect_type;
                 continue;
             }
@@ -400,19 +399,23 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                 case 1:
                 case 2:
                 case 3:
-                if (n->volume != 0) {
-                    if ((n->volume >= 0x10) && (n->volume < 0x50)) {
-                        /* set new channel volume */
-                        data[pos++] = SET_VOLUME_COMMAND_BASE | ((n->volume - 0x10) >> 2);
-                    } else {
-                        fprintf(stderr, "ignoring volume value %2x in channel %d, row %d\n",
-                            n->volume, channel, row+i);
-                    }
+                if (set_volume) {
+                    data[pos++] = SET_VOLUME_COMMAND_BASE | nes_volume(n->volume - 0x10);
+                } else if (n->volume) {
+                    fprintf(stderr, "ignoring volume value %2x in channel %d, row %d\n",
+                        n->volume, channel, row+i);
                 }
 
-                if (n->effect_type == 0 && lastefftype != 0) {
-                    /* Clear effect */
+                /* Patterns can inherit a cut or slide, even after blank rows.
+                   Clear it for Cxx or a held full-volume command. Keep legacy
+                   lower-volume rows unchanged unless a cut or slide is known. */
+                if ((lastefftype && !n->effect_type)
+                    || (n->effect_type == 0xC && (lastefftype || effect == INHERITED))
+                    || (set_volume && !n->note && (effect == VOLUME_EFFECT
+                        || (effect == INHERITED && n->volume == 0x50))
+                        && !replaces_tonal_effect(n))) {
                     data[pos++] = SET_EFFECT_COMMAND_BASE;
+                    effect = OTHER;
                 }
 
                 if (n->instrument && (n->instrument != lastinstr)) {
@@ -440,10 +443,12 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                     /* setting instrument resets effect */
                     lastefftype = 0;
                     lasteffparam = 0;
+                    effect = OTHER;
                 }
 
-                if (n->effect_type != 0 && ((n->effect_type != lastefftype)
-                    || ((n->effect_param != lasteffparam) && (n->effect_param != 0)))) {
+                /* Cxx is absolute, including C00 and repeated values. */
+                if (n->effect_type == 0xC || (n->effect_type && (n->effect_type != lastefftype
+                    || (n->effect_param && n->effect_param != lasteffparam)))) {
                     switch (n->effect_type) {
                         case 0x1:
                         case 0x2:
@@ -456,6 +461,7 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                             unsigned char tp = n->effect_type;
                             if (tp == 0xA)
                                 tp = 6; /* volume slide mapped to 6 */
+                            effect = tp == 6 ? VOLUME_EFFECT : OTHER;
                             data[pos++] = SET_EFFECT_COMMAND_BASE | tp;
                             if (n->effect_param != 0)
                                 lasteffparam = n->effect_param;
@@ -464,16 +470,18 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                         }
 
                         case 0xC:
-                        data[pos++] = SET_VOLUME_COMMAND_BASE | (n->effect_param >> 2);
+                        data[pos++] = SET_VOLUME_COMMAND_BASE | nes_volume(n->effect_param);
                         break;
 
                         case 0xE:
                         switch ((n->effect_param & 0xF0) >> 4) {
                             case 0x8: /* pulse modulation */
+                                effect = OTHER;
                                 data[pos++] = SET_EFFECT_COMMAND_BASE | 9;
                                 data[pos++] = n->effect_param & 0x0F;
                                 break;
                             case 0xC: /* note cut */
+                                effect = VOLUME_EFFECT;
                                 data[pos++] = SET_EFFECT_COMMAND_BASE | 8;
                                 data[pos++] = n->effect_param & 0x0F;
                                 break;
@@ -499,12 +507,16 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                         break;
                     }
                 }
-                lastefftype = n->effect_type;
+                lastefftype = n->effect_type == 0xC ? 0 : n->effect_type;
 
+                /* Derive the mask from the commands actually emitted. */
+                if (pos == row_pos && !n->note)
+                    continue;
+                data[flags_pos] |= 1 << i;
                 if (n->note != 0) {
                     if (n->note == XM_KEY_OFF_NOTE) {
-                    data[pos++] = RELEASE_COMMAND;
-                    data[pos++] = END_ROW_COMMAND;
+                        data[pos++] = RELEASE_COMMAND;
+                        data[pos++] = END_ROW_COMMAND;
                     } else {
                         int transpose = 0;
                         if (lastinstr != 0xFF && lastinstr >= 1 && lastinstr <= XM_MAX_INSTRUMENT)

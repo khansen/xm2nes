@@ -471,12 +471,67 @@ def test_malformed_and_overflow_map_tokens() -> None:
     print("PASS test_malformed_and_overflow_map_tokens")
 
 
+def test_volume_commands() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "volume.xm")
+
+        def convert(rows, channel=0, previous=None):
+            patterns = [rows] if previous is None else [previous, rows]
+            xm = build_minimal_xm([
+                (len(pattern), {(i, channel): row for i, row in enumerate(pattern)})
+                for pattern in patterns
+            ])
+            with open(path, "wb") as file:
+                file.write(xm)
+            result = run_xm2nes([path])
+            assert result.returncode == 0, result.stderr
+            assert "ignoring volume" not in result.stderr, result.stderr
+            label = f"volume_chn{channel}_ptn{len(patterns) - 1}"
+            return bytes(extract_pattern_bytes(result.stdout, label))
+
+        # 64 must saturate to $DF. A volume-only row must also set its mask bit.
+        for ch in range(4):
+            assert convert([(44, 1, 0x30, 0, 0), (0, 0, 0x50, 0, 0)], ch) == bytes.fromhex(
+                "02 03 D8 B0 2C DF F3")
+        for level in range(65):
+            assert convert([(44, 0, level + 0x10, 0, 0)]) == bytes(
+                (1, 1, 0xD0 + min(15, level >> 2), 44))
+
+        # Repeated absolute values take precedence over the volume column.
+        assert convert([(44, 0, 0, 12, 64), (0, 0, 0, 12, 0), (0, 0, 0x50, 12, 0)]) == bytes.fromhex(
+            "03 07 E0 DF 2C D0 F3 DF D0 F3")
+        blank = (0, 0, 0, 0, 0)
+        for kind, param, command in [(10, 4, "E6 04"), (14, 0xC3, "E8 03")]:
+            note = (44, 0, 0, kind, param)
+            assert convert([blank] * 7 + [note, (0, 0, 0x50, 15, 16)]) == bytes.fromhex(
+                f"09 80 {command} 2C 01 DF E0 F2 10 F3")
+            # GB pan, global volume and unsupported Exx commands are ignored
+            # on NES. They cannot stop the previous slide or cut.
+            for ignored, arg in [(8, 0x80), (16, 64), (14, 0x90)]:
+                event = (0, 0, 0x50, ignored, arg)
+                assert convert([note, event]) == bytes.fromhex(f"02 03 {command} 2C DF E0 F3")
+                assert convert([event], previous=[note]) == bytes.fromhex("01 01 DF E0 F3")
+            for event, encoded in [((0, 0, 0x50, 0, 0), "DF E0"), ((0, 0, 0, 12, 64), "E0 DF")]:
+                assert convert([blank, blank, event, blank], previous=[note]) == bytes.fromhex(
+                    f"04 04 {encoded} F3")
+
+        # Preserve pitch slides and NES speed encoding. Never emit volume on DMC.
+        assert convert([(44, 0, 0, 1, 16), (0, 0, 0x50, 15, 4)]) == bytes.fromhex(
+            "02 03 E1 10 2C DF C4 F3")
+        assert convert([(0, 0, 0x50, 0, 0), (48, 1, 0x50, 0, 0)], 4) == bytes.fromhex("02 02 00")
+        pair = [(44, 0, 0x50, 4, 0x41), (45, 0, 0x50, 4, 0x42)]
+        chunk = bytes.fromhex("DF E4 41 2C DF E4 42 2D")
+        assert convert(pair * 125) == b"\xfa" + (b"\xff" + chunk * 4) * 31 + b"\x03" + chunk
+    print("PASS test_volume_commands")
+
+
 def main() -> None:
     if not os.path.isfile(XM2NES):
         raise SystemExit(f"Build xm2nes first: missing {XM2NES}")
     test_malformed_note_rejected()
     test_missing_and_invalid_instrument()
     test_key_off_and_speed_only_rows()
+    test_volume_commands()
     test_dmc_boundary_indices()
     test_malformed_and_overflow_map_tokens()
     print("ALL XM2NES VALIDATION TESTS PASSED!")
