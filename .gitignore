@@ -1,4 +1,4 @@
 packages
 *.o
 xm2gba
-
+__pycache__/

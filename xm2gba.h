@@ -29,7 +29,7 @@ struct xm2gba_options {
     int order_end_offset;
 };
 
-void convert_xm_to_gba(const struct xm *,
+int convert_xm_to_gba(const struct xm *,
                        const struct xm2gba_options *,
                        FILE *);
 
