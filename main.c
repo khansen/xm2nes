@@ -23,7 +23,7 @@
 
 #include "xm2gb.h"
 
-static char program_version[] = "xm2gb 5.0.0";
+static char program_version[] = "xm2gb 5.0.1";
 
 /* Prints usage message and exits. */
 static void usage()
@@ -195,6 +195,27 @@ static int parse_instruments_map_file(const char *path, struct instr_mapping *ma
     return ok;
 }
 
+/* Keep a previous --output file intact on conversion errors. */
+static int copy_output(FILE *src, const char *name)
+{
+    char buf[4096];
+    size_t n;
+    FILE *dest;
+    int failed = 0;
+    if (ferror(src) || fseek(src, 0, SEEK_SET))
+        return -1;
+    dest = fopen(name, "wt");
+    if (!dest)
+        return -1;
+    while ((n = fread(buf, 1, sizeof(buf), src)) > 0) {
+        if (fwrite(buf, 1, n, dest) != n) {
+            failed = 1;
+            break;
+        }
+    }
+    return fclose(dest) || ferror(src) || failed;
+}
+
 /**
   Program entrypoint.
 */
@@ -298,17 +319,6 @@ int main(int argc, char *argv[])
 
     {
         struct xm xm;
-        FILE *out;
-        if (!output_filename)
-            out = stdout;
-        else {
-            out = fopen(output_filename, "wt");
-            if (!out) {
-                fprintf(stderr, "xm2gb: failed to open `%s' for writing\n", output_filename);
-                return(-1);
-            }
-        }
-
         {
             FILE *in;
             in = fopen(input_filename, "rb");
@@ -337,6 +347,7 @@ int main(int argc, char *argv[])
             fprintf(stdout, "Converting...\n");
 
         {
+            FILE *out;
             const char *begin;
             char *prefix;
             int len;
@@ -363,13 +374,33 @@ int main(int argc, char *argv[])
             strncpy(prefix, begin, len);
             options.label_prefix = prefix;
 
-            fprintf(stdout, "; Generated from %s by %s\n", input_filename, program_version);
-            convert_xm_to_gb(&xm, &options, out);
+            out = output_filename ? tmpfile() : stdout;
+            if (!out) {
+                perror("temporary output");
+                free(prefix);
+                xm_destroy(&xm);
+                return 1;
+            }
+            fprintf(out, "; Generated from %s by %s\n", input_filename, program_version);
+            if (convert_xm_to_gb(&xm, &options, out) != 0) {
+                free(prefix);
+                xm_destroy(&xm);
+                if (output_filename)
+                    fclose(out);
+                return 1;
+            }
 
             free(prefix);
+            if (output_filename) {
+                int failed = copy_output(out, output_filename);
+                fclose(out);
+                if (failed) {
+                    fprintf(stderr, "failed to write %s\n", output_filename);
+                    xm_destroy(&xm);
+                    return 1;
+                }
+            }
         }
-        if (output_filename)
-            fclose(out);
 
         if (verbose)
             fprintf(stdout, "Done.\n");
