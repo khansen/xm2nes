@@ -10,5 +10,4 @@ Run "make test" with Python 3 to build xm2nes and run the converter tests.
 CI also checks installation and removal on Ubuntu and macOS, then runs
 the tests with Clang's address and undefined behavior sanitizers on Linux.
 
-CI converts the pinned nesdev songs and checks tests/nesdev.sha256.
-Review any intentional output changes before updating the checksums.
+CI compares the converted songs with the approved nesdev sources.

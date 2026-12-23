@@ -515,6 +515,11 @@ def test_volume_commands() -> None:
                 assert convert([blank, blank, event, blank], previous=[note]) == bytes.fromhex(
                     f"04 04 {encoded} F3")
 
+        note = (44, 1, 0, 0, 0)
+        for event in [(0, 0, 0x50, 0, 0), (0, 0, 0, 12, 64)]:
+            assert convert([blank, event], previous=[note]) == bytes.fromhex("02 02 DF F3")
+        assert convert([(46, 0, 0, 12, 64)], previous=[note]) == bytes.fromhex("01 01 DF 2E")
+
         # Preserve pitch slides and NES speed encoding. Never emit volume on DMC.
         assert convert([(44, 0, 0, 1, 16), (0, 0, 0x50, 15, 4)]) == bytes.fromhex(
             "02 03 E1 10 2C DF C4 F3")
