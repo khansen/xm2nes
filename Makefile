@@ -84,7 +84,10 @@ doc: xm2gb-refentry.docbook
 	xsltproc "$$XSLDIR/html/docbook.xsl" $< > doc/index.html; \
 	echo "Documentation generated."
 
+test: xm2gb
+	python3 tests/test_volume.py
+
 clean:
 	rm -f $(OBJS) xm2gb xm2gb.exe
 
-.PHONY: clean install uninstall doc
+.PHONY: clean install uninstall doc test
