@@ -26,7 +26,10 @@ doc: xm2gb-refentry.docbook
 	xsltproc $(docbookxsldir)/manpages/docbook.xsl $<
 	xsltproc $(docbookxsldir)/html/docbook.xsl $< > doc/index.html
 
+test: xm2gb
+	python3 tests/test_volume.py
+
 clean:
 	rm -f $(OBJS) xm2gb xm2gb.exe
 
-.PHONY: clean install
+.PHONY: test clean install
