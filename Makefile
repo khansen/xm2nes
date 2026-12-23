@@ -26,7 +26,10 @@ doc: xm2gba-refentry.docbook
 	xsltproc $(docbookxsldir)/manpages/docbook.xsl $<
 	xsltproc $(docbookxsldir)/html/docbook.xsl $< > doc/index.html
 
+test: xm2gba
+	python3 tests/test_volume.py
+
 clean:
 	rm -f $(OBJS) xm2gba xm2gba.exe
 
-.PHONY: clean install
+.PHONY: test clean install
