@@ -14,29 +14,49 @@ def cell(volume=0, note=0, effect=0, param=0):
     return bytes((note, 0, volume, effect, param))
 
 
-def module(rows):
-    # XM 1.04, one pattern with uncompressed cells on the first of four channels.
-    header = struct.pack("<17s20sB20sHI8H256x", b"Extended Module: ", b"volume",
-                         0x1A, b"xm2gb test", 0x0104, 276, 1, 0, 4, 1, 0, 1, 6, 125)
-    data = b"".join(row + bytes(15) for row in rows)
-    return header + struct.pack("<IBHH", 9, 0, len(rows), len(data)) + data
+def module(rows, previous=None):
+    # XM 1.04, uncompressed cells on the first of four channels.
+    patterns = [rows] if previous is None else [previous, rows]
+    header = struct.pack("<17s20sB20sHI8H2B254x", b"Extended Module: ", b"volume",
+                         0x1A, b"xm2gb test", 0x0104, 276, len(patterns), 0, 4,
+                         len(patterns), 0, 1, 6, 125, 0, 1)
+    out = bytearray(header)
+    for pattern in patterns:
+        data = b"".join(row + bytes(15) for row in pattern)
+        out += struct.pack("<IBHH", 9, 0, len(pattern), len(data)) + data
+    return bytes(out)
 
 
 class VolumeTests(unittest.TestCase):
-    def convert(self, *rows):
+    def convert(self, *rows, previous=None):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "volume.xm"
-            path.write_bytes(module(rows))
+            path.write_bytes(module(rows, previous))
             result = subprocess.run([XM2GB, path], capture_output=True, text=True, check=True)
         self.assertNotIn("ignoring volume", result.stderr)
-        pattern = result.stdout.split("volume_chn0_ptn0:\n")[1].split("volume_pattern_table:")[0]
-        return bytes(int(value[1:], 16) for line in pattern.splitlines()
-                     for value in line[3:].split(","))
+        index = 0 if previous is None else 1
+        label = f"volume_chn0_ptn{index}:"
+        lines = result.stdout.splitlines()
+        data = bytearray()
+        for line in lines[lines.index(label) + 1:]:
+            if not line.startswith("db "):
+                break
+            data.extend(int(value[1:], 16) for value in line[3:].split(","))
+        return bytes(data)
+
+    def test_pattern_boundary(self):
+        for effect, param in [(0xA, 4), (0xE, 0xC3)]:
+            previous = [cell(note=44, effect=effect, param=param)]
+            for event, command in [(cell(0x50), "DF E0"), (cell(effect=0xC, param=64), "E0 DF"),
+                                   (cell(effect=0xC, param=32), "E0 D8")]:
+                with self.subTest(effect=effect, event=event):
+                    data = self.convert(cell(), cell(), event, cell(), previous=previous)
+                    self.assertEqual(data, bytes.fromhex(f"04 04 {command} F3"))
 
     def test_held_note(self):
         # The peak of the Koopa's Road ramp has no note or effect to mark the row.
         data = self.convert(cell(0x20, note=32), cell(0x30), cell(0x40), cell(0x50))
-        self.assertEqual(data, bytes.fromhex("04 0F D4 20 D8 F3 DC F3 DF F3"))
+        self.assertEqual(data, bytes.fromhex("04 0F D4 20 D8 F3 DC F3 DF E0 F3"))
 
     def test_held_note_during_slide(self):
         data = self.convert(cell(0x48, note=44, effect=2, param=2),
@@ -51,12 +71,12 @@ class VolumeTests(unittest.TestCase):
 
     def test_volume_effect(self):
         data = self.convert(cell(effect=0xC, param=0x40), cell(effect=0xC))
-        self.assertEqual(data, bytes.fromhex("02 03 DF F3 D0 F3"))
+        self.assertEqual(data, bytes.fromhex("02 03 E0 DF F3 D0 F3"))
 
     def test_effect_overrides_volume_column(self):
         data = self.convert(cell(0x50, note=44, effect=0xC, param=0x20),
                             cell(0x10, note=45, effect=0xC, param=0x20))
-        self.assertEqual(data, bytes.fromhex("02 03 DF D8 2C D0 D8 2D"))
+        self.assertEqual(data, bytes.fromhex("02 03 DF E0 D8 2C D0 D8 2D"))
 
     def test_global_volume(self):
         data = self.convert(cell(effect=0x10, param=0x40))

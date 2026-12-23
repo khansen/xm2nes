@@ -228,7 +228,7 @@ static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int chann
     unsigned char lastinstr = 0xFF;
     unsigned char lastefftype = 0x00;
     unsigned char lasteffparam = 0x00;
-    int volume_effect_active = 0;
+    enum { INHERITED, OTHER, VOLUME_EFFECT } effect = INHERITED;
     const struct xm_pattern_slot *slots = &pattern->data[channel];
     int row;
     /* Row count, one flag byte per group, then at most 1 volume, 2 instrument,
@@ -262,13 +262,17 @@ static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int chann
                         n->volume, channel, row+i);
                 }
 
-                /* Pan, speed and global volume leave the player effect running.
-                   A held volume change must also stop an old cut or volume slide. */
-                if ((lastefftype && (n->effect_type == 0 || n->effect_type == 0xC))
-                    || (held_volume && volume_effect_active &&
-                        (n->effect_type == 8 || n->effect_type == 0xF || n->effect_type == 0x10))) {
+                /* Patterns can inherit a cut or slide, even after blank rows.
+                   Clear it for Cxx or a held full-volume command. Keep legacy
+                   lower-volume rows unchanged unless a cut or slide is known. */
+                if ((lastefftype && !n->effect_type)
+                    || (n->effect_type == 0xC && (lastefftype || effect == INHERITED))
+                    || (held_volume && (effect == VOLUME_EFFECT
+                        || (effect == INHERITED && n->volume == 0x50))
+                        && (!n->effect_type || n->effect_type == 8
+                            || n->effect_type == 0xF || n->effect_type == 0x10))) {
                     data[pos++] = SET_EFFECT_COMMAND_BASE;
-                    volume_effect_active = 0;
+                    effect = OTHER;
                 }
 
                 if (n->instrument && (n->instrument != lastinstr)) {
@@ -282,7 +286,7 @@ static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int chann
                     /* setting instrument resets effect */
                     lastefftype = 0;
                     lasteffparam = 0;
-                    volume_effect_active = 0;
+                    effect = OTHER;
                 }
 
                 if (should_emit_effect(n, lastefftype, lasteffparam)) {
@@ -298,7 +302,7 @@ static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int chann
                             unsigned char tp = n->effect_type;
                             if (tp == 0xA)
                                 tp = 6; /* volume slide mapped to 6 */
-                            volume_effect_active = tp == 6;
+                            effect = tp == 6 ? VOLUME_EFFECT : OTHER;
                             data[pos++] = SET_EFFECT_COMMAND_BASE | tp;
                             if (n->effect_param != 0)
                                 lasteffparam = n->effect_param;
@@ -322,12 +326,12 @@ static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int chann
                         case 0xE:
                         switch ((n->effect_param & 0xF0) >> 4) {
                             case 0x8: /* pulse modulation */
-                                volume_effect_active = 0;
+                                effect = OTHER;
                                 data[pos++] = SET_EFFECT_COMMAND_BASE | 9;
                                 data[pos++] = n->effect_param & 0x0F;
                                 break;
                             case 0xC: /* note cut */
-                                volume_effect_active = 1;
+                                effect = VOLUME_EFFECT;
                                 data[pos++] = SET_EFFECT_COMMAND_BASE | 8;
                                 data[pos++] = n->effect_param & 0x0F;
                                 break;
