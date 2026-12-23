@@ -85,6 +85,7 @@ doc: xm2gb-refentry.docbook
 	echo "Documentation generated."
 
 test: xm2gb
+	python3 tests/test_commands.py
 	python3 tests/test_volume.py
 
 clean:

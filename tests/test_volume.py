@@ -14,25 +14,35 @@ def cell(volume=0, note=0, effect=0, param=0):
     return bytes((note, 0, volume, effect, param))
 
 
-def module(rows, channel=0, previous=None):
+def song(patterns, order=None, channel=0, second=None):
     # XM 1.04, uncompressed cells.
     channels = max(4, channel + 1)
-    patterns = [rows] if previous is None else [previous, rows]
-    header = struct.pack("<17s20sB20sHI8H2B254x", b"Extended Module: ", b"volume",
-                         0x1A, b"xm2gb test", 0x0104, 276, len(patterns), 0, channels,
-                         len(patterns), 0, 1, 6, 125, 0, 1)
+    if order is None:
+        order = range(len(patterns))
+    header = struct.pack("<17s20sB20sHI8H256s", b"Extended Module: ", b"volume",
+                         0x1A, b"xm2gb test", 0x0104, 276, len(order), 0, channels,
+                         len(patterns), 0, 1, 6, 125, bytes(order))
     out = bytearray(header)
-    for pattern in patterns:
-        data = b"".join(bytes(channel * 5) + row + bytes((channels - channel - 1) * 5) for row in pattern)
+    for index, pattern in enumerate(patterns):
+        other = [bytes(5)] * len(pattern) if second is None else second[index]
+        assert len(pattern) == len(other)
+        if second is not None:
+            assert channel == 0
+            data = b"".join(a + b + bytes(10) for a, b in zip(pattern, other))
+        else:
+            before = bytes(channel * 5)
+            after = bytes((channels - channel - 1) * 5)
+            data = b"".join(before + row + after for row in pattern)
         out += struct.pack("<IBHH", 9, 0, len(pattern), len(data)) + data
     return bytes(out)
 
 
 class VolumeTests(unittest.TestCase):
     def convert(self, *rows, channel=0, previous=None):
+        patterns = [rows] if previous is None else [previous, rows]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "volume.xm"
-            path.write_bytes(module(rows, channel, previous))
+            path.write_bytes(song(patterns, channel=channel))
             result = subprocess.run([XM2GB, path], capture_output=True, text=True, check=True)
         self.assertNotIn("ignoring volume", result.stderr)
         index = 0 if previous is None else 1
@@ -57,6 +67,24 @@ class VolumeTests(unittest.TestCase):
     def test_high_channel(self):
         data = self.convert(cell(0x20, note=32), cell(0x50), channel=12)
         self.assertEqual(data, bytes.fromhex("02 03 D4 20 DF E0 F3"))
+
+    def test_ignore_effect_during_restore(self):
+        for effect, param in [(0xD, 0), (0xB, 2), (0xE, 0x90)]:
+            restore = cell(0x50, effect=effect, param=param)
+            for kind, arg, cmd in [(0xE, 0xC3, "E8 03"), (0xA, 4, "E6 04")]:
+                note = cell(note=44, effect=kind, param=arg)
+                self.assertEqual(self.convert(note, restore),
+                                 bytes.fromhex(f"02 03 {cmd} 2C DF E0 F3"))
+                self.assertEqual(self.convert(restore, previous=[note]),
+                                 bytes.fromhex("01 01 DF E0 F3"))
+
+    def test_inherited_instrument(self):
+        note = bytes((44, 1, 0, 0, 0))
+        for event in [cell(0x50), cell(effect=12, param=64)]:
+            self.assertEqual(self.convert(cell(), event, previous=[note]),
+                             bytes.fromhex("02 02 DF F3"))
+        self.assertEqual(self.convert(cell(note=46, effect=12, param=64), previous=[note]),
+                         bytes.fromhex("01 01 DF 2E"))
 
     def test_held_note(self):
         # The peak of the Koopa's Road ramp has no note or effect to mark the row.
