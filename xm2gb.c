@@ -18,7 +18,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <assert.h>
 
 #include "xm2gb.h"
 
@@ -57,24 +56,6 @@ static void print_chunk(FILE *out, const char *label,
         for (j = 0; j < m-1; ++j)
             fprintf(out, "$%.2X,", buf[pos++]);
         fprintf(out, "$%.2X\n", buf[pos++]);
-    }
-}
-
-/**
-  Finds the patterns that are actually used, according to the
-  pattern order table.
- */
-static void find_used_patterns(int song_length, const unsigned char *order_table,
-                               int **used_set)
-{
-    int i;
-    int bits_in_int = sizeof(int) * 8;
-    int set_size_in_bytes = ((song_length + bits_in_int-1) / bits_in_int) * sizeof(int);
-    *used_set = (int *)malloc(set_size_in_bytes);
-    memset(*used_set, 0, set_size_in_bytes);
-    for (i = 0; i < song_length; ++i) {
-        int j = order_table[i];
-        (*used_set)[j / bits_in_int] |= 1 << (j & (bits_in_int-1));
     }
 }
 
@@ -124,66 +105,89 @@ static int are_patterns_equal_for_channel(
     return 1;
 }
 
-/**
-  Finds unique patterns in the given \a xm for the given
-  \a channel. Stores the indexes of the unique patterns
-  in \a unique_pattern_indexes and the count in
-  \a unique_pattern_count.
-*/
-static void find_unique_patterns_for_channel(
-    const struct xm *xm, int channel,
-    int *used_patterns_set,
-    unsigned char *unique_pattern_indexes,
-    int *unique_pattern_count)
+/* Speed, panning and ignored commands do not replace a running effect. */
+static int replaces_tonal_effect(const struct xm_pattern_slot *n)
 {
+    if (n->effect_type == 0xE)
+        return (n->effect_param >> 4) == 8 || (n->effect_param >> 4) == 0xC;
+    return (n->effect_type >= 1 && n->effect_type <= 7) || n->effect_type == 0xA;
+}
+
+struct pattern_ref {
+    unsigned char index;
+    unsigned char preserve_effect;
+};
+
+/* Volume resets end explicit effects, not the instrument default.
+   A simultaneous speed command can continue a pitch effect.
+   Walk twice to account for the loop back to the first order. */
+static void pattern_entries(const struct xm *xm, int channel,
+                            const unsigned char *orders, int length,
+                            unsigned char *preserve)
+{
+    enum { CLEAR, DEFAULT_EFFECT, PITCH } state = CLEAR;
     int i;
-    int bits_in_int = sizeof(int) * 8;
-    *unique_pattern_count = 0;
-    for (i = 0; i < xm->header.pattern_count; ++i) {
-        const struct xm_pattern *pattern;
-        int j;
-        if (!(used_patterns_set[i / bits_in_int] & (1 << (i & (bits_in_int-1)))))
-            continue; /* Whole pattern is unused */
-        pattern = &xm->patterns[i];
-        for (j = 0; j < *unique_pattern_count; ++j) {
-            int k = unique_pattern_indexes[j];
-            const struct xm_pattern *other = &xm->patterns[k];
-            if (are_patterns_equal_for_channel(pattern, other, xm->header.channel_count, channel)) {
-                break;
+    for (i = 0; i < length * 2; ++i) {
+        int pos = i % length;
+        const struct xm_pattern *p = &xm->patterns[orders[pos]];
+        int row, last_type = 0, instrument = 0, inherited = 1;
+        preserve[pos] = 0;
+        for (row = 0; row < p->row_count; ++row) {
+            const struct xm_pattern_slot *n = &p->data[row * xm->header.channel_count + channel];
+            int type = n->effect_type;
+            if (last_type && (!type || type == 0xC)) {
+                state = CLEAR;
+                inherited = 0;
             }
+            if (inherited && !n->instrument
+                && (type == 0xC || (!n->note && n->volume == 0x50 && !replaces_tonal_effect(n)))) {
+                preserve[pos] = state == DEFAULT_EFFECT || (state == PITCH && type == 0xF);
+                if (!preserve[pos])
+                    state = CLEAR;
+                inherited = 0;
+            }
+            if (n->instrument && instrument != n->instrument) {
+                instrument = n->instrument;
+                state = DEFAULT_EFFECT;
+                inherited = 0;
+            }
+            if (replaces_tonal_effect(n)) {
+                state = type >= 1 && type <= 5 ? PITCH : CLEAR;
+                inherited = 0;
+            }
+            last_type = type == 0xC ? 0 : type;
         }
-        if (j == *unique_pattern_count)
-            unique_pattern_indexes[(*unique_pattern_count)++] = i;
     }
 }
 
-/**
-  Calculates the order table of the given \a xm for the given
-  \a channel, based on \a unique_pattern_indexes and
-  \a unique_pattern_count. Stores the result in \a order_table.
-*/
-static void calculate_order_table_for_channel(
-    const struct xm *xm, int channel,
-    int order_start_offset, int order_end_offset,
-    unsigned char *unique_pattern_indexes,
-    int unique_pattern_count, int pattern_offset,
-    unsigned char *order_table, int *order_table_size)
+/* Retain XM pattern numbering order. Share equal channel data unless the
+   same leading volume command needs two different encodings. */
+static int index_patterns(const struct xm *xm, int channel, const unsigned char *orders,
+                          int length, struct pattern_ref *refs, unsigned char *table)
 {
-    int i;
-    int pos = 0;
-    for (i = order_start_offset; i <= order_end_offset; ++i) {
-        int j;
-        int k = xm->header.pattern_order_table[i];
-        const struct xm_pattern *pattern = &xm->patterns[k];
-        for (j = 0; j < unique_pattern_count; ++j) {
-            const struct xm_pattern *other = &xm->patterns[unique_pattern_indexes[j]];
-            if (are_patterns_equal_for_channel(pattern, other, xm->header.channel_count, channel))
-                break;
+    unsigned char preserve[256] = {0};
+    int i, pos, count = 0;
+    pattern_entries(xm, channel, orders, length, preserve);
+    for (i = 0; i < xm->header.pattern_count; ++i) {
+        for (pos = 0; pos < length; ++pos) {
+            int j;
+            if (orders[pos] != i)
+                continue;
+            for (j = 0; j < count; ++j) {
+                if (refs[j].preserve_effect == preserve[pos]
+                    && are_patterns_equal_for_channel(&xm->patterns[i], &xm->patterns[refs[j].index],
+                                                      xm->header.channel_count, channel))
+                    break;
+            }
+            if (j == count) {
+                refs[j].index = i;
+                refs[j].preserve_effect = preserve[pos];
+                ++count;
+            }
+            table[pos] = j;
         }
-        assert(j != unique_pattern_count);
-        order_table[pos++] = j + pattern_offset;
     }
-    *order_table_size = pos;
+    return count;
 }
 
 static int min(int a, int b) { return a < b ? a : b; }
@@ -211,6 +215,9 @@ static unsigned char volume_column_command(unsigned char value)
 static int should_emit_effect(const struct xm_pattern_slot *n,
                               unsigned char last_type, unsigned char last_param)
 {
+    /* Exy has an absolute argument, independent of slide memory. */
+    if (n->effect_type == 0xE && replaces_tonal_effect(n))
+        return 1;
     /* Panning, channel volume and global volume take absolute values, including zero. */
     if (n->effect_type == 0x8 || n->effect_type == 0xC || n->effect_type == 0x10)
         return 1;
@@ -221,14 +228,14 @@ static int should_emit_effect(const struct xm_pattern_slot *n,
 /**
   Converts the \a channel of the given \a pattern to Game Boy format.
 */
-static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int channel_count,
+static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int channel_count, int preserve_effect,
 				      int channel, const struct instr_mapping *instr_map,
                                       unsigned char **out, int *out_size)
 {
     unsigned char lastinstr = 0xFF;
     unsigned char lastefftype = 0x00;
     unsigned char lasteffparam = 0x00;
-    enum { INHERITED, OTHER, VOLUME_EFFECT } effect = INHERITED;
+    enum { INHERITED, OTHER, VOLUME_EFFECT } effect = preserve_effect ? OTHER : INHERITED;
     const struct xm_pattern_slot *slots = &pattern->data[channel];
     int row;
     /* Row count, one flag byte per group, then at most 1 volume, 2 instrument,
@@ -269,8 +276,7 @@ static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int chann
                     || (n->effect_type == 0xC && (lastefftype || effect == INHERITED))
                     || (held_volume && (effect == VOLUME_EFFECT
                         || (effect == INHERITED && n->volume == 0x50))
-                        && (!n->effect_type || n->effect_type == 8
-                            || n->effect_type == 0xF || n->effect_type == 0x10))) {
+                        && !replaces_tonal_effect(n))) {
                     data[pos++] = SET_EFFECT_COMMAND_BASE;
                     effect = OTHER;
                 }
@@ -302,7 +308,7 @@ static void convert_xm_pattern_to_gb(const struct xm_pattern *pattern, int chann
                             unsigned char tp = n->effect_type;
                             if (tp == 0xA)
                                 tp = 6; /* volume slide mapped to 6 */
-                            effect = tp == 6 ? VOLUME_EFFECT : OTHER;
+                            effect = (tp == 6 || tp == 7) ? VOLUME_EFFECT : OTHER;
                             data[pos++] = SET_EFFECT_COMMAND_BASE | tp;
                             if (n->effect_param != 0)
                                 lasteffparam = n->effect_param;
@@ -444,14 +450,14 @@ static void print_song_struct(int channel_count, int unused_channels,
   Converts the given \a xm to Game Boy format; writes the RGBDS assembly
   language representation of the song to \a out.
 */
-void convert_xm_to_gb(const struct xm *xm,
+int convert_xm_to_gb(const struct xm *xm,
                        const struct xm2gb_options *options,
                        FILE *out)
 {
     int chn;
     int unused_channels;
-    int *used_patterns_set;
-    unsigned char **unique_pattern_indexes;
+    int pattern_count = 0, order_bytes = 0, status = 0;
+    struct pattern_ref (*entries)[256];
     int *unique_pattern_count;
     unsigned char *order_data;
     int *order_data_size;
@@ -459,7 +465,7 @@ void convert_xm_to_gb(const struct xm *xm,
     int order_start_offset;
     int order_end_offset;
     if (xm->header.song_length == 0)
-        return;
+        return 0;
 
     order_end_offset = options->order_end_offset;
     if ((order_end_offset == -1) || (options->order_end_offset >= xm->header.song_length))
@@ -471,32 +477,47 @@ void convert_xm_to_gb(const struct xm *xm,
         order_start_offset = order_end_offset;
     song_length = order_end_offset - order_start_offset + 1;
 
+    if (xm->header.song_length > 256 || xm->header.pattern_count > 256
+        || order_start_offset < 0 || song_length < 1) {
+        fprintf(stderr, "invalid XM order range\n");
+        return -1;
+    }
+    for (chn = order_start_offset; chn <= order_end_offset; ++chn) {
+        if (xm->header.pattern_order_table[chn] >= xm->header.pattern_count) {
+            fprintf(stderr, "invalid pattern at order %d\n", chn);
+            return -1;
+        }
+    }
+
     unused_channels = 0;
-    unique_pattern_indexes = (unsigned char **)malloc(xm->header.channel_count * sizeof(unsigned char *));
     unique_pattern_count = (int *)malloc(xm->header.channel_count * sizeof(int));
     order_data = (unsigned char *)malloc(xm->header.channel_count * song_length * sizeof(unsigned char));
     order_data_size = (int *)malloc(xm->header.channel_count * sizeof(int));
 
-    /* Step 1. Find the patterns that are actually used. */
-    find_used_patterns(song_length, xm->header.pattern_order_table + order_start_offset, &used_patterns_set);
+    entries = calloc(xm->header.channel_count, sizeof(*entries));
+    if (!entries || !order_data || !order_data_size || !unique_pattern_count) {
+        fprintf(stderr, "out of memory\n");
+        status = -1;
+        goto cleanup;
+    }
 
-    /* Step 2. Find, convert and print unique patterns. */
+    /* Check every channel before emitting any data. */
     for (chn = 0; chn < xm->header.channel_count; ++chn) {
-	int i;
+        struct pattern_ref *refs = entries[chn];
         if (!((1 << chn) & options->channels)) {
             unused_channels |= 1 << chn;
             continue;
         }
 
-	unique_pattern_indexes[chn] = (unsigned char *)malloc(xm->header.pattern_count * sizeof(unsigned char));
-	find_unique_patterns_for_channel(xm, chn, used_patterns_set,
-                                         unique_pattern_indexes[chn], &unique_pattern_count[chn]);
+        unique_pattern_count[chn] = index_patterns(
+            xm, chn, xm->header.pattern_order_table + order_start_offset, song_length,
+            refs, &order_data[chn * song_length]);
 
         {
             int j;
             int has_non_empty_pattern = 0;
             for (j = 0; j < unique_pattern_count[chn]; ++j) {
-                int pi = unique_pattern_indexes[chn][j];
+                int pi = refs[j].index;
 	        if (!is_pattern_empty_for_channel(&xm->patterns[pi], xm->header.channel_count, chn)) {
                     has_non_empty_pattern = 1;
                     break;
@@ -512,7 +533,7 @@ void convert_xm_to_gb(const struct xm *xm,
             int j;
            fprintf(stderr, "ignoring contents of channel %d; patterns \n", chn);
             for (j = 0; j < unique_pattern_count[chn]; ++j) {
-                int pi = unique_pattern_indexes[chn][j];
+                int pi = refs[j].index;
 	        if (!is_pattern_empty_for_channel(&xm->patterns[pi], xm->header.channel_count, chn))
                     fprintf(stderr, " %d", pi);
             }
@@ -520,12 +541,29 @@ void convert_xm_to_gb(const struct xm *xm,
 	    continue;
 	}
 
+        /* The player reserves $F0 and above and has byte-sized offsets. */
+        pattern_count += unique_pattern_count[chn];
+        order_bytes += song_length + 2; /* $FE and loop target */
+        if (pattern_count > 0xF0 || order_bytes > 256) {
+            fprintf(stderr, "too many patterns or order bytes (%d/240, %d/256)\n",
+                    pattern_count, order_bytes);
+            status = -1;
+            goto cleanup;
+        }
+    }
+
+    for (chn = 0; chn < xm->header.channel_count; ++chn) {
+        const struct pattern_ref *refs = entries[chn];
+        int i;
+        if (unused_channels & (1 << chn))
+            continue;
+
 	for (i = 0; i < unique_pattern_count[chn]; ++i) {
 	    unsigned char *data;
 	    int data_size;
 	    char label[256];
-            int pi = unique_pattern_indexes[chn][i];
-	    convert_xm_pattern_to_gb(&xm->patterns[pi], xm->header.channel_count,
+            int pi = refs[i].index;
+	    convert_xm_pattern_to_gb(&xm->patterns[pi], xm->header.channel_count, refs[i].preserve_effect,
                                       chn, options->instr_map, &data, &data_size);
 	    if (data_size >= 256) {
                 fprintf(stderr, "pattern %d, channel %d exceeds 256 bytes in size (%d)\n", pi, chn, data_size);
@@ -536,40 +574,34 @@ void convert_xm_to_gb(const struct xm *xm,
 	}
     }
 
-    /* Step 3. Create order tables. */
+    /* Convert the channel-local order indexes to global pattern indexes. */
     {
-	int pattern_offset = 0;
+        int pattern_offset = 0;
         for (chn = 0; chn < xm->header.channel_count; ++chn) {
+            int i;
             if (unused_channels & (1 << chn))
                 continue;
-            calculate_order_table_for_channel(xm, chn, order_start_offset,
-                                              order_end_offset,
-                                              unique_pattern_indexes[chn],
-                                              unique_pattern_count[chn], pattern_offset,
-                                              &order_data[chn * song_length],
-                                              &order_data_size[chn]);
-	    pattern_offset += unique_pattern_count[chn];
+            for (i = 0; i < song_length; ++i)
+                order_data[chn * song_length + i] += pattern_offset;
+            order_data_size[chn] = song_length;
+            pattern_offset += unique_pattern_count[chn];
         }
     }
 
-    /* Step 4. Print the pattern pointer table. */
+    /* Print the pattern pointer table. */
     print_pattern_table(xm->header.channel_count, unused_channels,
                         unique_pattern_count, options->label_prefix, out);
 
-    /* Step 5. Print song header + order tables. */
+    /* Print song header + order tables. */
     print_song_struct(xm->header.channel_count, unused_channels,
                       xm->header.default_tempo + 1, order_data_size,
                       order_data, song_length,
                       options->label_prefix, out);
 
-    /* Cleanup */
-    for (chn = 0; chn < xm->header.channel_count; ++chn) {
-        if (!(unused_channels & (1 << chn)))
-            free(unique_pattern_indexes[chn]);
-    }
-    free(unique_pattern_indexes);
+cleanup:
+    free(entries);
     free(unique_pattern_count);
     free(order_data);
     free(order_data_size);
-    free(used_patterns_set);
+    return status;
 }
