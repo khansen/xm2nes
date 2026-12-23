@@ -55,6 +55,14 @@ source:10 target:0 transpose:-6
 The above line tells the converter to map instrument 10 in the
 input to instrument 0 in the output, and to transpose each note
 for that instrument by -6 in the output.
+</p><p>
+When <code class="option">--instruments-map</code> is supplied, every instrument
+referenced by an active channel must be listed in the map file (unlisted
+instruments are rejected rather than defaulting to identity). Valid ranges
+are <code class="literal">source</code> 1..128, <code class="literal">target</code> 0..31 for
+tonal channels (0..3, limited by 8-bit 8-byte table indexing in the NES
+player) and 0..63 for DMC channel 4 (including transposed sample indices),
+and <code class="literal">transpose</code> within -1000..1000.
 </p></div><div class="refsect2"><a name="id1341"></a><h3>Output</h3><p>
 The output is assembly source code.
 </p></div></div><div class="refsect1"><a name="id1342"></a><h2>Examples</h2><p>

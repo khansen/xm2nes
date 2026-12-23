@@ -2,12 +2,12 @@
 .\"     Title: xm2nes
 .\"    Author: Kent Hansen
 .\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
-.\"      Date: 11/09/2025
+.\"      Date: 12/23/2026
 .\"    Manual: xm2nes
-.\"    Source: xm2nes 6.0.1
+.\"    Source: xm2nes 6.0.2
 .\"  Language: English
 .\"
-.TH "XM2NES" "1" "11/09/2025" "xm2nes 6\&.0\&.1" "xm2nes"
+.TH "XM2NES" "1" "12/23/2026" "xm2nes 6\&.0\&.2" "xm2nes"
 .\" -----------------------------------------------------------------
 .\" * Define some portability stuff
 .\" -----------------------------------------------------------------
@@ -102,7 +102,15 @@ source:10 target:0 transpose:\-6
 .PP
 The above line tells the converter to map instrument 10 in the input to instrument 0 in the output, and to transpose each note for that instrument by \-6 in the output\&.
 .PP
-When \fB\-\-instruments\-map\fR is supplied, every instrument referenced by an active channel must be listed in the map file (unlisted instruments are rejected rather than defaulting to identity)\&. Valid ranges are \fBsource\fR 1\&.\&.128, \fBtarget\fR 0\&.\&.31 for tonal channels (0\&.\&.3, limited by 8\-bit 8\-byte table indexing in the NES player) and 0\&.\&.63 for DMC channel 4 (including transposed sample indices), and \fBtranspose\fR within \-1000\&.\&.1000\&.
+When
+\fB\-\-instruments\-map\fR
+is supplied, every instrument referenced by an active channel must be listed in the map file (unlisted instruments are rejected rather than defaulting to identity)\&. Valid ranges are
+source
+1\&.\&.128,
+target
+0\&.\&.31 for tonal channels (0\&.\&.3, limited by 8\-bit 8\-byte table indexing in the NES player) and 0\&.\&.63 for DMC channel 4 (including transposed sample indices), and
+transpose
+within \-1000\&.\&.1000\&.
 .SS "Output"
 .PP
 The output is assembly source code\&.

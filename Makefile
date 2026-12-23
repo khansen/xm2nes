@@ -85,6 +85,7 @@ doc: xm2nes-refentry.docbook
 	echo "Documentation generated."
 
 test: xm2nes
+	python3 tests/test_commands.py
 	python3 tests/test_xm2nes.py
 
 clean:
