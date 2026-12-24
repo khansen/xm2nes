@@ -32,6 +32,75 @@ class CommandTests(unittest.TestCase):
             data.extend(int(value[1:], 16) for value in line.split()[1].split(","))
         return bytes(data)
 
+    def diagnostics(self, data, *args, success=True, mapping=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test song.xm"
+            path.write_bytes(data)
+            if mapping:
+                table = Path(tmp) / "map.txt"
+                table.write_text(mapping)
+                args = (*args, f"--instruments-map={table}")
+            result = subprocess.run([XM2GB, *args, path], capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, success, result.stderr)
+            return result.stderr.replace(str(path), "input")
+
+    def test_original_orders(self):
+        rows = [bytes(5)] * 9 + [bytes((44, 1, 0x51, 14, 0x11))]
+        other = [bytes((42, 1, 0, 9, 1))]
+        # Order 1 is outside the selection. Patterns 1 and 2 share an
+        # encoding. Unused pattern 3 and excluded pattern 0 stay silent.
+        data = song([other, rows, rows, other], [0, 2, 1, 2])
+        self.assertEqual(self.diagnostics(data, "--order-start=2"), (
+            "input: pattern 1 (order 2), channel 0, row 9: ignoring volume value 51\n"
+            "input: pattern 2 (orders 1, 3), channel 0, row 9: ignoring volume value 51\n"
+            "input: pattern 1 (order 2), channel 0, row 9: ignoring effect e11\n"
+            "input: pattern 2 (orders 1, 3), channel 0, row 9: ignoring effect e11\n"
+        ))
+
+    def test_split_pattern_warns_once(self):
+        # The entry volume is encoded twice, after a slide and an instrument.
+        data = song([[bytes((44, 1, 0, 0, 0))],
+                     [bytes((0, 0, 0x50, 0, 0)), bytes((44, 0, 0, 9, 1))],
+                     [bytes((44, 0, 0, 10, 4))]], [1, 2, 1, 0])
+        self.assertEqual(self.diagnostics(data),
+                         "input: pattern 1 (orders 0, 2), channel 0, row 1: ignoring effect 901\n")
+
+    def test_last_order(self):
+        data = song([[bytes(5)], [bytes((36, 1, 0x51, 0, 0))]], [0] * 255 + [1])
+        self.assertEqual(self.diagnostics(data, "--order-start=255"),
+                         "input: pattern 1 (order 255), channel 0, row 0: ignoring volume value 51\n")
+
+    def test_split_pattern_size(self):
+        # The version entered after a slide takes one extra byte.
+        rows = ([bytes((0, 0, 0x50, 0, 0))] + [bytes((44, 1, 0x30, 0, 0))] * 117
+                + [bytes((44, 0, 0, 0, 0))] * 2)
+        data = song([[bytes((44, 1, 0, 0, 0))], rows,
+                     [bytes((44, 0, 0, 10, 4))]], [1, 2, 1, 0, 1])
+        self.assertEqual(self.diagnostics(data),
+                         "input: pattern 1 (order 2), channel 0: "
+                         "encoded pattern size 256 bytes (threshold 256)\n")
+
+    def test_transpose_before_narrowing(self):
+        for note, shift in ((96, 40), (44, -200)):
+            data = song([[bytes((note, 1, 0, 0, 0))]])
+            mapping = f"source:1 target:0 transpose:{shift}\n"
+            self.assertEqual(self.diagnostics(data, mapping=mapping),
+                             "input: pattern 0 (order 0), channel 0, row 0: "
+                             f"note overflow ({note} {shift:+d})\n")
+
+    def test_order_error_filenames(self):
+        data = song([[bytes((44, 1, 0, 0, 0))]], [0] * 256)
+        self.assertIn("input: too many patterns or order bytes",
+                      self.diagnostics(data, success=False))
+        invalid = data[:64] + bytes((1, 1)) + data[66:]  # song length 257
+        self.assertEqual(self.diagnostics(invalid, success=False),
+                         "input: invalid XM order range\n")
+
+    def test_pattern_size_location(self):
+        data = song([[bytes((44, 1, 0x30, 0, 0))] * 128], [0, 0])
+        self.assertRegex(self.diagnostics(data),
+                         r"^input: pattern 0 \(orders 0, 1\), channel 0: encoded pattern size \d+ bytes")
+
     def test_tonal_effects(self):
         for effect, arg, command in [
             (0, 0x37, "E5 37"),   # arpeggio
