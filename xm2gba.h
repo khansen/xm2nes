@@ -27,6 +27,7 @@ struct xm2gba_options {
     const char *label_prefix;
     int order_start_offset;
     int order_end_offset;
+    const char *input_filename;
 };
 
 int convert_xm_to_gba(const struct xm *,
