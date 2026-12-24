@@ -381,6 +381,7 @@ int main(int argc, char *argv[])
             prefix[len+1] = '\0';
             strncpy(prefix, begin, len);
             options.label_prefix = prefix;
+            options.input_filename = input_filename;
 
             out = output_filename ? tmpfile() : stdout;
             if (!out) {
