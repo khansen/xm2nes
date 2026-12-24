@@ -15,6 +15,7 @@
     along with xm2gb.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -103,6 +104,71 @@ static int are_patterns_equal_for_channel(
 	}
     }
     return 1;
+}
+
+struct pattern_source {
+    const struct xm *xm;
+    const char *filename;
+    int channel;
+    int start, length;
+    const unsigned char *indices;
+    int index; /* channel-local encoding, before order compression */
+};
+
+/* Cell diagnostics identify all original uses, even for a partial
+   conversion. Size diagnostics describe only the emitted encoding. */
+static void print_location(const char *filename, const struct xm *xm,
+                           int pattern, int channel, int row,
+                           const struct pattern_source *encoding)
+{
+    const struct xm_header *h = &xm->header;
+    int order, count = 0;
+    unsigned char orders[256];
+    for (order = 0; order < h->song_length; ++order) {
+        if (h->pattern_order_table[order] != pattern)
+            continue;
+        if (encoding) {
+            int pos = order - encoding->start;
+            if (pos < 0 || pos >= encoding->length || encoding->indices[pos] != encoding->index)
+                continue;
+        }
+        orders[count++] = order;
+    }
+
+    fprintf(stderr, "%s: pattern %d (", filename ? filename : "<input>", pattern);
+    fputs(count == 0 ? "unreferenced" : count == 1 ? "order " : "orders ", stderr);
+    for (order = 0; order < count; ++order)
+        fprintf(stderr, "%s%d", order ? ", " : "", orders[order]);
+    fprintf(stderr, "), channel %d", channel);
+    if (row >= 0)
+        fprintf(stderr, ", row %d", row);
+    fputs(": ", stderr);
+}
+
+/* Equal channel data may share an encoding. Conversely, a leading volume
+   command may split one XM pattern into two. Report each source cell once. */
+static void pattern_warning(const struct pattern_source *src, int row,
+                            const char *format, ...)
+{
+    enum { CURRENT = 1, EARLIER = 2 };
+    unsigned char seen[256] = {0};
+    int pos, pi;
+    for (pos = 0; pos < src->length; ++pos) {
+        pi = src->xm->header.pattern_order_table[src->start + pos];
+        if (src->indices[pos] == src->index)
+            seen[pi] |= CURRENT;
+        else if (row >= 0 && src->indices[pos] < src->index)
+            seen[pi] |= EARLIER;
+    }
+    for (pi = 0; pi < src->xm->header.pattern_count; ++pi) {
+        va_list args;
+        if (seen[pi] != CURRENT)
+            continue;
+        print_location(src->filename, src->xm, pi, src->channel, row, row < 0 ? src : NULL);
+        va_start(args, format);
+        vfprintf(stderr, format, args);
+        va_end(args);
+    }
 }
 
 /* Speed, panning and ignored commands do not replace a running effect. */
@@ -226,12 +292,16 @@ static int should_emit_effect(const struct xm_pattern_slot *n,
 }
 
 /**
-  Converts the \a channel of the given \a pattern to Game Boy format.
+  Converts one channel of the given pattern to Game Boy format.
 */
-static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, int channel_count, int preserve_effect,
-				      int channel, const struct instr_mapping *instr_map,
+static void convert_xm_pattern_to_gb(const struct pattern_source *src,
+                                      int pattern_index, int preserve_effect,
+                                      const struct instr_mapping *instr_map,
                                       unsigned char **out, int *out_size)
 {
+    const struct xm_pattern *pattern = &src->xm->patterns[pattern_index];
+    int channel_count = src->xm->header.channel_count;
+    int channel = src->channel;
     unsigned char lastinstr = 0xFF;
     unsigned char lastefftype = 0x00;
     unsigned char lasteffparam = 0x00;
@@ -265,8 +335,7 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
                 if (volume) {
                     data[pos++] = volume;
                 } else if (n->volume != 0) {
-                    fprintf(stderr, "ignoring volume value %2x in channel %d, row %d\n",
-                        n->volume, channel, row+i);
+                    pattern_warning(src, row + i, "ignoring volume value %02x\n", n->volume);
                 }
 
                 /* Patterns can inherit a cut or slide, even after blank rows.
@@ -342,8 +411,8 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
                                 data[pos++] = n->effect_param & 0x0F;
                                 break;
                             default:
-                                fprintf(stderr, "ignoring effect %x%.2x in channel %d, row %d\n",
-                                        n->effect_type, n->effect_param, channel, row+i);
+                                pattern_warning(src, row + i, "ignoring effect %x%02x\n",
+                                                n->effect_type, n->effect_param);
                                 break;
                         }
                         break;
@@ -363,8 +432,8 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
                         break;
 
                         default:
-                        fprintf(stderr, "ignoring effect %x%.2x in channel %d, row %d\n",
-                            n->effect_type, n->effect_param, channel, row+i);
+                        pattern_warning(src, row + i, "ignoring effect %x%02x\n",
+                                        n->effect_type, n->effect_param);
                         break;
                     }
                 }
@@ -383,12 +452,14 @@ static void convert_xm_pattern_to_gb(int pi, const struct xm_pattern *pattern, i
                         int transpose = 0;
                         if (lastinstr != 0xFF)
                             transpose = instr_map[lastinstr-1].transpose;
-                        data[pos++] = n->note + transpose;
-                        if (data[pos-1] >= 0x80) {
-                            fprintf(stderr, "note overflow in pattern %d, channel %d, row %d\n",
-                                pi, channel, row+i);
+                        /* Warn before narrowing, preserving the existing encoding. */
+                        long long note = (long long)n->note + transpose;
+                        if (note < 0 || note >= 0x80)
+                            pattern_warning(src, row + i, "note overflow (%d %+d)\n",
+                                            n->note, transpose);
+                        data[pos++] = (unsigned char)note;
+                        if (data[pos-1] >= 0x80)
                             data[pos-1] = 0;
-                        }
                     }
                 } else
                     data[pos++] = END_ROW_COMMAND;
@@ -466,6 +537,7 @@ int convert_xm_to_gb(const struct xm *xm,
     int *order_data_size;
     int song_length;
     int order_start_offset;
+    const char *fname = options->input_filename ? options->input_filename : "<input>";
     int order_end_offset;
     if (xm->header.song_length == 0)
         return 0;
@@ -482,12 +554,13 @@ int convert_xm_to_gb(const struct xm *xm,
 
     if (xm->header.song_length > 256 || xm->header.pattern_count > 256
         || order_start_offset < 0 || song_length < 1) {
-        fprintf(stderr, "invalid XM order range\n");
+        fprintf(stderr, "%s: invalid XM order range\n", fname);
         return -1;
     }
     for (chn = order_start_offset; chn <= order_end_offset; ++chn) {
         if (xm->header.pattern_order_table[chn] >= xm->header.pattern_count) {
-            fprintf(stderr, "invalid pattern at order %d\n", chn);
+            fprintf(stderr, "%s: invalid pattern at order %d (pattern %d)\n",
+                    fname, chn, xm->header.pattern_order_table[chn]);
             return -1;
         }
     }
@@ -532,24 +605,28 @@ int convert_xm_to_gb(const struct xm *xm,
             }
         }
 
-	if (chn >= 4) {
+        if (chn >= 4) {
+            unsigned char seen[256] = {0};
             int j;
-           fprintf(stderr, "ignoring contents of channel %d; patterns \n", chn);
-            for (j = 0; j < unique_pattern_count[chn]; ++j) {
-                int pi = refs[j].index;
-	        if (!is_pattern_empty_for_channel(&xm->patterns[pi], xm->header.channel_count, chn))
-                    fprintf(stderr, " %d", pi);
+            for (j = order_start_offset; j <= order_end_offset; ++j) {
+                int pi = xm->header.pattern_order_table[j];
+                if (seen[pi])
+                    continue;
+                seen[pi] = 1;
+                if (!is_pattern_empty_for_channel(&xm->patterns[pi], xm->header.channel_count, chn)) {
+                    print_location(options->input_filename, xm, pi, chn, -1, NULL);
+                    fputs("ignoring channel\n", stderr);
+                }
             }
-            fprintf(stderr, "\n");
-	    continue;
-	}
+            continue;
+        }
 
         /* The player reserves $F0 and above and has byte-sized offsets. */
         pattern_count += unique_pattern_count[chn];
         order_bytes += song_length + 2; /* $FE and loop target */
         if (pattern_count > 0xF0 || order_bytes > 256) {
-            fprintf(stderr, "too many patterns or order bytes (%d/240, %d/256)\n",
-                    pattern_count, order_bytes);
+            fprintf(stderr, "%s: too many patterns or order bytes (%d/240, %d/256)\n",
+                    fname, pattern_count, order_bytes);
             status = -1;
             goto cleanup;
         }
@@ -565,12 +642,15 @@ int convert_xm_to_gb(const struct xm *xm,
 	    unsigned char *data;
 	    int data_size;
 	    char label[256];
-            int pi = refs[i].index;
-	    convert_xm_pattern_to_gb(pi, &xm->patterns[pi], xm->header.channel_count, refs[i].preserve_effect,
-                                      chn, options->instr_map, &data, &data_size);
-	    if (data_size >= 256) {
-                fprintf(stderr, "pattern %d, channel %d exceeds 256 bytes in size (%d)\n", pi, chn, data_size);
-            }
+            const struct pattern_source src = {
+                xm, options->input_filename, chn, order_start_offset, song_length,
+                &order_data[chn * song_length], i
+            };
+            convert_xm_pattern_to_gb(&src, refs[i].index, refs[i].preserve_effect,
+                                     options->instr_map, &data, &data_size);
+            if (data_size >= 256)
+                pattern_warning(&src, -1, "encoded pattern size %d bytes (threshold 256)\n",
+                                data_size);
 	    sprintf(label, "%schn%d_ptn%d", options->label_prefix, chn, i);
 	    print_chunk(out, label, data, data_size, 16);
 	    free(data);
