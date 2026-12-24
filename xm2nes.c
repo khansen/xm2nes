@@ -15,6 +15,7 @@
     along with xm2nes.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,6 +77,71 @@ static void print_chunk(FILE *out, const char *label,
     }
 }
 
+struct pattern_source {
+    const struct xm *xm;
+    const char *filename;
+    int channel;
+    int start, length;
+    const unsigned char *indices;
+    int index; /* channel-local encoding, before order compression */
+};
+
+/* Cell diagnostics identify all original uses, even for a partial
+   conversion. Size diagnostics describe only the emitted encoding. */
+static void print_location(const char *filename, const struct xm *xm,
+                           int pattern, int channel, int row,
+                           const struct pattern_source *encoding)
+{
+    const struct xm_header *h = &xm->header;
+    int order, count = 0;
+    unsigned char orders[256];
+    for (order = 0; order < h->song_length; ++order) {
+        if (h->pattern_order_table[order] != pattern)
+            continue;
+        if (encoding) {
+            int pos = order - encoding->start;
+            if (pos < 0 || pos >= encoding->length || encoding->indices[pos] != encoding->index)
+                continue;
+        }
+        orders[count++] = order;
+    }
+
+    fprintf(stderr, "%s: pattern %d (", filename ? filename : "<input>", pattern);
+    fputs(count == 0 ? "unreferenced" : count == 1 ? "order " : "orders ", stderr);
+    for (order = 0; order < count; ++order)
+        fprintf(stderr, "%s%d", order ? ", " : "", orders[order]);
+    fprintf(stderr, "), channel %d", channel);
+    if (row >= 0)
+        fprintf(stderr, ", row %d", row);
+    fputs(": ", stderr);
+}
+
+/* Equal channel data may share an encoding. Conversely, a leading volume
+   command may split one XM pattern into two. Report each source cell once. */
+static void pattern_warning(const struct pattern_source *src, int row,
+                            const char *format, ...)
+{
+    enum { CURRENT = 1, EARLIER = 2 };
+    unsigned char seen[256] = {0};
+    int pos, pi;
+    for (pos = 0; pos < src->length; ++pos) {
+        pi = src->xm->header.pattern_order_table[src->start + pos];
+        if (src->indices[pos] == src->index)
+            seen[pi] |= CURRENT;
+        else if (row >= 0 && src->indices[pos] < src->index)
+            seen[pi] |= EARLIER;
+    }
+    for (pi = 0; pi < src->xm->header.pattern_count; ++pi) {
+        va_list args;
+        if (seen[pi] != CURRENT)
+            continue;
+        print_location(src->filename, src->xm, pi, src->channel, row, row < 0 ? src : NULL);
+        va_start(args, format);
+        vfprintf(stderr, format, args);
+        va_end(args);
+    }
+}
+
 static int validate_xm_patterns(const struct xm *xm, const char *input_filename)
 {
     const char *fname = input_filename ? input_filename : "<input>";
@@ -89,13 +155,13 @@ static int validate_xm_patterns(const struct xm *xm, const char *input_filename)
             for (chn = 0; chn < xm->header.channel_count; ++chn) {
                 const struct xm_pattern_slot *n = &row_slots[chn];
                 if (n->note > XM_KEY_OFF_NOTE) {
-                    fprintf(stderr, "%s: pattern %d, row %d, channel %d: invalid note 0x%.2X (expected 0..97)\n",
-                            fname, pi, row, chn, n->note);
+                    print_location(fname, xm, pi, chn, row, NULL);
+                    fprintf(stderr, "invalid note 0x%.2X (expected 0..97)\n", n->note);
                     return -1;
                 }
                 if (n->instrument > XM_MAX_INSTRUMENT) {
-                    fprintf(stderr, "%s: pattern %d, row %d, channel %d: invalid instrument %d (expected 0..128)\n",
-                            fname, pi, row, chn, n->instrument);
+                    print_location(fname, xm, pi, chn, row, NULL);
+                    fprintf(stderr, "invalid instrument %d (expected 0..128)\n", n->instrument);
                     return -1;
                 }
             }
@@ -314,8 +380,6 @@ static unsigned char dmc_row_mask(const struct xm_pattern_slot *slots,
             flags |= 1 << i;
             last_type = last_param = 0;
         }
-        if (n->volume >= 0x10 && n->volume <= 0x50)
-            fprintf(stderr, "volume channel bytes are ignored for channel 4 (DMC)\n");
         if (n->effect_type && (n->effect_type != last_type
             || (n->effect_param && n->effect_param != last_param))) {
             if (n->effect_param)
@@ -328,21 +392,23 @@ static unsigned char dmc_row_mask(const struct xm_pattern_slot *slots,
 }
 
 /**
-  Converts the \a channel of the given \a pattern to NES format.
+  Converts one channel of the given pattern to NES format.
   Returns 0 on success, -1 on validation or allocation error.
 */
-static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int channel_count, int preserve_effect,
-				     int pattern_index, int channel,
-				     const char *input_filename,
-				     const struct instr_mapping *instr_map,
-                                     unsigned char **out, int *out_size)
+static int convert_xm_pattern_to_nes(const struct pattern_source *src,
+                                      int pattern_index, int preserve_effect,
+                                      const struct instr_mapping *instr_map,
+                                      unsigned char **out, int *out_size)
 {
+    const struct xm_pattern *pattern = &src->xm->patterns[pattern_index];
+    int channel_count = src->xm->header.channel_count;
+    int channel = src->channel;
     unsigned char lastinstr = 0xFF;
     unsigned char lastefftype = 0x00;
     unsigned char lasteffparam = 0x00;
     enum { INHERITED, OTHER, VOLUME_EFFECT } effect = preserve_effect ? OTHER : INHERITED;
     const struct xm_pattern_slot *slots = &pattern->data[channel];
-    const char *fname = input_filename ? input_filename : "<input>";
+    const char *fname = src->filename ? src->filename : "<input>";
     int row;
     int sz = 1024;
     unsigned char *data = (unsigned char *)malloc(sz);
@@ -360,14 +426,14 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
     for (row = 0; row < pattern->row_count; ++row) {
         const struct xm_pattern_slot *n = &slots[row * channel_count];
         if (n->note > XM_KEY_OFF_NOTE) {
-            fprintf(stderr, "%s: pattern %d, row %d, channel %d: invalid note 0x%.2X (expected 0..97)\n",
-                    fname, pattern_index, row, channel, n->note);
+            print_location(fname, src->xm, pattern_index, channel, row, NULL);
+            fprintf(stderr, "invalid note 0x%.2X (expected 0..97)\n", n->note);
             free(data);
             return -1;
         }
         if (n->instrument > XM_MAX_INSTRUMENT) {
-            fprintf(stderr, "%s: pattern %d, row %d, channel %d: invalid instrument %d (expected 0..128)\n",
-                    fname, pattern_index, row, channel, n->instrument);
+            print_location(fname, src->xm, pattern_index, channel, row, NULL);
+            fprintf(stderr, "invalid instrument %d (expected 0..128)\n", n->instrument);
             free(data);
             return -1;
         }
@@ -390,6 +456,8 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
             const struct xm_pattern_slot *n = &slots[(row+i)*channel_count];
             int row_pos = pos;
             int set_volume = n->volume >= 0x10 && n->volume <= 0x50;
+            if (channel == 4 && set_volume)
+                pattern_warning(src, row + i, "ignoring DMC volume %02x\n", n->volume);
             if (channel == 4 && !(data[flags_pos] & (1 << i))) {
                 lastefftype = n->effect_type;
                 continue;
@@ -407,8 +475,7 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                 if (set_volume) {
                     data[pos++] = SET_VOLUME_COMMAND_BASE | nes_volume(n->volume - 0x10);
                 } else if (n->volume) {
-                    fprintf(stderr, "ignoring volume value %2x in channel %d, row %d\n",
-                        n->volume, channel, row+i);
+                    pattern_warning(src, row + i, "ignoring volume value %02x\n", n->volume);
                 }
 
                 /* Patterns can inherit a cut or slide, even after blank rows.
@@ -426,15 +493,15 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                 if (n->instrument && (n->instrument != lastinstr)) {
                     int target = instr_map[n->instrument - 1].target_instr;
                     if (target < 0) {
-                        fprintf(stderr, "%s: pattern %d, row %d, channel %d: unmapped tonal instrument %d\n",
-                                fname, pattern_index, row + i, channel, n->instrument);
+                        print_location(fname, src->xm, pattern_index, channel, row + i, NULL);
+                        fprintf(stderr, "unmapped tonal instrument %d\n", n->instrument);
                         free(data);
                         return -1;
                     }
                     if (target > NES_MAX_TONAL_INSTRUMENT) {
-                        fprintf(stderr, "%s: pattern %d, row %d, channel %d: tonal instrument %d maps to invalid target %d (expected 0..%d)\n",
-                                fname, pattern_index, row + i, channel, n->instrument,
-                                target, NES_MAX_TONAL_INSTRUMENT);
+                        print_location(fname, src->xm, pattern_index, channel, row + i, NULL);
+                        fprintf(stderr, "tonal instrument %d maps to invalid target %d (expected 0..%d)\n",
+                                n->instrument, target, NES_MAX_TONAL_INSTRUMENT);
                         free(data);
                         return -1;
                     }
@@ -493,8 +560,8 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                                 data[pos++] = n->effect_param & 0x0F;
                                 break;
                             default:
-                                fprintf(stderr, "ignoring effect %x%.2x in channel %d, row %d\n",
-                                        n->effect_type, n->effect_param, channel, row+i);
+                                pattern_warning(src, row + i, "ignoring effect %x%02x\n",
+                                                n->effect_type, n->effect_param);
                                 break;
                         }
                         break;
@@ -509,8 +576,8 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                         break;
 
                         default:
-                        fprintf(stderr, "ignoring effect %x%.2x in channel %d, row %d\n",
-                            n->effect_type, n->effect_param, channel, row+i);
+                        pattern_warning(src, row + i, "ignoring effect %x%02x\n",
+                                        n->effect_type, n->effect_param);
                         break;
                     }
                 }
@@ -528,7 +595,15 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                         int transpose = 0;
                         if (lastinstr != 0xFF && lastinstr >= 1 && lastinstr <= XM_MAX_INSTRUMENT)
                             transpose = instr_map[lastinstr-1].transpose;
-                        data[pos++] = n->note + transpose;
+                        /* Warn before narrowing, preserving the existing encoding. */
+                        long long note = (long long)n->note + transpose;
+                        /* Noise maps use the low clamp to select index 0.
+                           Larger underflows can wrap to a different index. */
+                        int minimum = channel == 3 ? -128 : 0;
+                        if (note < minimum || note >= 0x80)
+                            pattern_warning(src, row + i, "note overflow (%d %+d)\n",
+                                            n->note, transpose);
+                        data[pos++] = (unsigned char)note;
                         if (data[pos-1] >= 0x80)
                             data[pos-1] = 0;
                     }
@@ -549,8 +624,8 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                             }
                             break;
                         default:
-                            fprintf(stderr, "ignoring effect %x%.2x in channel %d, row %d\n",
-                                    n->effect_type, n->effect_param, channel, row+i);
+                            pattern_warning(src, row + i, "ignoring effect %x%02x\n",
+                                            n->effect_type, n->effect_param);
                             ;
                     }
                 }
@@ -558,22 +633,22 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                     int mapped_index;
                     long dmc_sample_index;
                     if (n->instrument == 0) {
-                        fprintf(stderr, "%s: pattern %d, row %d, channel %d: DMC note 0x%.2X has no instrument\n",
-                                fname, pattern_index, row + i, channel, n->note);
+                        print_location(fname, src->xm, pattern_index, channel, row + i, NULL);
+                        fprintf(stderr, "DMC note 0x%.2X has no instrument\n", n->note);
                         free(data);
                         return -1;
                     }
                     mapped_index = instr_map[n->instrument - 1].target_instr;
                     if (mapped_index < 0) {
-                        fprintf(stderr, "%s: pattern %d, row %d, channel %d: unmapped DMC instrument %d\n",
-                                fname, pattern_index, row + i, channel, n->instrument);
+                        print_location(fname, src->xm, pattern_index, channel, row + i, NULL);
+                        fprintf(stderr, "unmapped DMC instrument %d\n", n->instrument);
                         free(data);
                         return -1;
                     }
                     if (mapped_index > NES_MAX_DMC_SAMPLE_INDEX) {
-                        fprintf(stderr, "%s: pattern %d, row %d, channel %d: DMC instrument %d maps to invalid sample index %d (expected 0..%d)\n",
-                                fname, pattern_index, row + i, channel, n->instrument,
-                                mapped_index, NES_MAX_DMC_SAMPLE_INDEX);
+                        print_location(fname, src->xm, pattern_index, channel, row + i, NULL);
+                        fprintf(stderr, "DMC instrument %d maps to invalid sample index %d (expected 0..%d)\n",
+                                n->instrument, mapped_index, NES_MAX_DMC_SAMPLE_INDEX);
                         free(data);
                         return -1;
                     }
@@ -584,8 +659,8 @@ static int convert_xm_pattern_to_nes(const struct xm_pattern *pattern, int chann
                         dmc_sample_index += (long)n->note + (long)instr_map[n->instrument - 1].transpose;
                     }
                     if (dmc_sample_index < 0 || dmc_sample_index > NES_MAX_DMC_SAMPLE_INDEX) {
-                        fprintf(stderr, "%s: pattern %d, row %d, channel %d: DMC sample index %ld out of range (expected 0..%d)\n",
-                                fname, pattern_index, row + i, channel,
+                        print_location(fname, src->xm, pattern_index, channel, row + i, NULL);
+                        fprintf(stderr, "DMC sample index %ld out of range (expected 0..%d)\n",
                                 dmc_sample_index, NES_MAX_DMC_SAMPLE_INDEX);
                         free(data);
                         return -1;
@@ -760,17 +835,21 @@ int convert_xm_to_nes(const struct xm *xm,
             }
         }
 
-	if (chn >= 5) {
+        if (chn >= 5) {
+            unsigned char seen[256] = {0};
             int j;
-           fprintf(stderr, "ignoring contents of channel %d; patterns \n", chn);
-            for (j = 0; j < unique_pattern_count[chn]; ++j) {
-                int pi = refs[j].index;
-	        if (!is_pattern_empty_for_channel(&xm->patterns[pi], xm->header.channel_count, chn))
-                    fprintf(stderr, " %d", pi);
+            for (j = order_start_offset; j <= order_end_offset; ++j) {
+                int pi = xm->header.pattern_order_table[j];
+                if (seen[pi])
+                    continue;
+                seen[pi] = 1;
+                if (!is_pattern_empty_for_channel(&xm->patterns[pi], xm->header.channel_count, chn)) {
+                    print_location(options->input_filename, xm, pi, chn, -1, NULL);
+                    fputs("ignoring channel\n", stderr);
+                }
             }
-            fprintf(stderr, "\n");
-	    continue;
-	}
+            continue;
+        }
 
         converted_data[chn] = (unsigned char **)calloc(unique_pattern_count[chn], sizeof(unsigned char *));
         converted_size[chn] = (int *)calloc(unique_pattern_count[chn], sizeof(int));
@@ -781,19 +860,19 @@ int convert_xm_to_nes(const struct xm *xm,
         }
 
 	for (i = 0; i < unique_pattern_count[chn]; ++i) {
-            int pi = refs[i].index;
-	    if (convert_xm_pattern_to_nes(&xm->patterns[pi], xm->header.channel_count, refs[i].preserve_effect,
-                                          pi, chn, options->input_filename,
-                                          options->instr_map,
-                                          &converted_data[chn][i],
+            const struct pattern_source src = {
+                xm, options->input_filename, chn, order_start_offset, song_length,
+                &order_data[chn * song_length], i
+            };
+            if (convert_xm_pattern_to_nes(&src, refs[i].index, refs[i].preserve_effect,
+                                          options->instr_map, &converted_data[chn][i],
                                           &converted_size[chn][i]) != 0) {
                 status = -1;
                 goto cleanup;
             }
-	    if (converted_size[chn][i] >= 256) {
-                fprintf(stderr, "pattern %d, channel %d exceeds 256 bytes in size (%d)\n",
-                        pi, chn, converted_size[chn][i]);
-            }
+            if (converted_size[chn][i] >= 256)
+                pattern_warning(&src, -1, "encoded pattern size %d bytes (threshold 256)\n",
+                                converted_size[chn][i]);
 	}
     }
 
