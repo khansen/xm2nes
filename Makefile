@@ -1,4 +1,4 @@
-VERSION = 7.0.0-alpha.1
+VERSION = 7.0.0
 INSTALL = install
 PYTHON = python3
 CFLAGS = -Wall -g
