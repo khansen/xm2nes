@@ -1,11 +1,28 @@
 """Small XM phrases with hand-written expectations in player bytecode."""
 
+import os
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from test_xm2nes import XM2NES, build_minimal_xm, extract_pattern_bytes
+
+
+EXE = Path(os.environ.get("XM_TOOL", XM2NES))
+NES = EXE.name == "xm2nes"
+SMS = EXE.name == "xm2sms"
+GBA = EXE.name == "xm2gba"
+COMMAND = [EXE]
+if os.environ.get("XM_ASM"):
+    COMMAND.append("--asm=" + os.environ["XM_ASM"])
+
+
+def normalize(asm):
+    # Compare the command bytes across all three directive spellings.
+    asm = re.sub(r"^(?:db|\.byte) ", ".db ", asm, flags=re.M)
+    return asm.replace("0x", "$") if GBA else asm
 
 
 def song(patterns, order=None, second=None):
@@ -23,14 +40,14 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "phrase.xm"
             path.write_bytes(song(patterns, order, second=second))
-            command = [XM2NES, *args]
+            command = [*COMMAND, *args]
             if mapping:
                 table = Path(tmp) / "map.txt"
                 table.write_text(mapping)
                 command.append(f"--instruments-map={table}")
             result = subprocess.run([*command, path], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            return result.stdout
+            return normalize(result.stdout)
 
     def pattern(self, asm, index=0, channel=0):
         label = f"phrase_chn{channel}_ptn{index}"
@@ -44,8 +61,12 @@ class CommandTests(unittest.TestCase):
                 table = Path(tmp) / "map.txt"
                 table.write_text(mapping)
                 args = (*args, f"--instruments-map={table}")
-            result = subprocess.run([XM2NES, *args, path], capture_output=True, text=True)
-            self.assertEqual(result.returncode == 0, success, result.stderr)
+            result = subprocess.run([*COMMAND, *args, path], capture_output=True, text=True)
+            if success:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            else:
+                self.assertGreater(result.returncode, 0, result.stderr)
+                self.assertFalse(result.stdout)
             return result.stderr.replace(str(path), "input")
 
     def test_original_orders(self):
@@ -80,8 +101,9 @@ class CommandTests(unittest.TestCase):
                 + [bytes((44, 0, 0, 0, 0))] * 2)
         data = song([[bytes((44, 1, 0, 0, 0))], rows,
                      [bytes((44, 0, 0, 10, 4))]], [1, 2, 1, 0, 1])
+        entry = "orders 0, 2" if NES else "order 2"
         self.assertEqual(self.diagnostics(data),
-                         "input: pattern 1 (orders 0, 2), channel 0: "
+                         f"input: pattern 1 ({entry}), channel 0: "
                          "encoded pattern size 256 bytes (threshold 256)\n")
 
     def test_transpose_before_narrowing(self):
@@ -92,10 +114,17 @@ class CommandTests(unittest.TestCase):
                              "input: pattern 0 (order 0), channel 0, row 0: "
                              f"note overflow ({note} {shift:+d})\n")
 
+    def test_map_location(self):
+        data = song([[bytes((44, 1, 0, 0, 0))]])
+        self.assertIn("map.txt:3: invalid target instrument", self.diagnostics(
+            data, mapping="# Map\n\nsource:1 target:64\n", success=False))
+
     def test_noise_floor_and_wrap(self):
         # Drum maps routinely clamp low notes to noise index zero.
         data = build_minimal_xm([(1, {(0, 3): (42, 1, 0, 0, 0)})])
-        self.assertEqual(self.diagnostics(data, mapping="source:1 target:0 transpose:-54\n"), "")
+        warning = "input: pattern 0 (order 0), channel 3, row 0: note overflow (42 -54)\n"
+        self.assertEqual(self.diagnostics(data, mapping="source:1 target:0 transpose:-54\n"),
+                         "" if NES else warning)
         self.assertEqual(self.diagnostics(data, mapping="source:1 target:0 transpose:-200\n"),
                          "input: pattern 0 (order 0), channel 3, row 0: note overflow (42 -200)\n")
 
@@ -109,10 +138,28 @@ class CommandTests(unittest.TestCase):
         self.assertIn("input: pattern 1 (unreferenced), channel 0, row 0: invalid note",
                       self.diagnostics(data, success=False))
 
+    @unittest.skipUnless(NES, "NES sample channel")
     def test_dmc_volume_without_note(self):
         data = build_minimal_xm([(9, {(8, 4): (0, 0, 0x30, 0, 0)})], [0, 0])
         self.assertEqual(self.diagnostics(data),
                          "input: pattern 0 (orders 0, 1), channel 4, row 8: ignoring DMC volume 30\n")
+
+    @unittest.skipUnless(NES, "NES sample channel")
+    def test_dmc_speed_across_masks(self):
+        # An emitted speed leaves the next mask alone. A skipped speed
+        # carries over, even if followed by a sample on the last row.
+        cases = [
+            ({7: (0, 0, 0, 15, 3)}, "10 80 C3 F3 00"),
+            ({5: (48, 1, 0, 15, 6), 6: (0, 0, 0, 15, 6), 7: (48, 1, 0, 0, 0)},
+             "10 A0 C6 00 00 01 F3"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "phrase.xm"
+            for rows, expected in cases:
+                cells = {(r, 4): event for r, event in rows.items()}
+                path.write_bytes(build_minimal_xm([(16, cells)]))
+                asm = subprocess.check_output([*COMMAND, path], text=True)
+                self.assertEqual(self.pattern(asm, channel=4), bytes.fromhex(expected))
 
     def test_tonal_effects(self):
         for effect, arg, command in [
@@ -146,7 +193,7 @@ class CommandTests(unittest.TestCase):
     def test_speed_across_row_mask(self):
         rows = [bytes(5)] * 7 + [bytes((0, 0, 0, 15, n)) for n in (15, 16)]
         self.assertEqual(self.pattern(self.assemble([rows])),
-                         bytes.fromhex("09 80 CF F3 01 F2 10 F3"))
+                         bytes.fromhex("09 80 CF F3 01 F2 " + ("10" if NES else "11") + " F3"))
 
     def test_instrument_map(self):
         rows = [bytes((44, 2, 0, 0, 0)), bytes((46, 2, 0, 0, 0)),
@@ -168,18 +215,20 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.pattern(part), bytes.fromhex("01 01 DF E0 F3"))
         self.assertIn(".db $00,$01\n.db $FE,0\n", part)
 
-    def test_loop_entry_clears_unknown_effect(self):
+    def test_loop_entry(self):
         # Order zero can also be entered from a different song.
         patterns = [[bytes((44, 1, 0, 0, 0))], [bytes((0, 0, 0x50, 0, 0))]]
         asm = self.assemble(patterns, [1, 0])
-        self.assertEqual(self.pattern(asm, 1), bytes.fromhex("01 01 DF E0 F3"))
+        expected = "01 01 DF E0 F3" if NES else "01 01 DF F3"
+        self.assertEqual(self.pattern(asm, 1), bytes.fromhex(expected))
 
     def test_slice_after_cut(self):
         patterns = [[bytes((44, 1, 0, 14, 0xC3))],
                     [bytes((0, 0, 0x50, 0, 0)), bytes((46, 0, 0, 0, 0)),
                      bytes((48, 1, 0, 0, 0))]]
         asm = self.assemble(patterns, [0, 1], "--order-start=1")
-        self.assertEqual(self.pattern(asm), bytes.fromhex("03 07 DF E0 F3 2E B0 30"))
+        expected = "03 07 DF E0 F3 2E B0 30" if NES else "03 07 DF F3 2E B0 30"
+        self.assertEqual(self.pattern(asm), bytes.fromhex(expected))
 
     def test_pulse_modulation_after_cut(self):
         # E86 must not be suppressed by the earlier vibrato parameter.
@@ -227,7 +276,7 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "bad.xm"
             path.write_bytes(song(patterns, order))
-            result = subprocess.run([XM2NES, path], capture_output=True, text=True)
+            result = subprocess.run([*COMMAND, path], capture_output=True, text=True)
             self.assertGreater(result.returncode, 0)
             self.assertIn(message, result.stderr)
             self.assertNotIn("bad_chn", result.stdout)
@@ -240,7 +289,10 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.pattern(asm, channel=1), bytes.fromhex("01 01 B1 26"))
         self.assertIn("phrase_chn1_ptn1:", asm)
         self.assertIn(".db $01,$00\n.db $FE,0\n", asm)
-        self.assertIn(".db $03,$02\n.db $FE,4\n", asm)
+        if SMS:
+            self.assertIn("phrase_chn1_order:\n.db $01,$00\n.db $FE,0\n", asm)
+        else:
+            self.assertIn(".db $03,$02\n.db $FE,4\n", asm)
 
     def test_channel_selection(self):
         asm = self.assemble([[bytes((44, 1, 0, 0, 0))]], None, "--channels=1",
@@ -254,6 +306,20 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("phrase_chn0_ptn", asm)
         self.assertEqual(self.pattern(asm, channel=1), bytes.fromhex("01 01 B1 28"))
         self.assertIn(".db $00\n.db $FE,0\n", asm)
+
+    def test_slice_ignores_invalid_orders_outside_selection(self):
+        patterns = [[bytes((44, 1, 0, 0, 0))]]
+        whole = self.assemble(patterns)
+        part = self.assemble(patterns, [5, 0, 5], "--order-start=1", "--order-end=1")
+        self.assertEqual(part.splitlines()[1:], whole.splitlines()[1:])
+        self.reject(patterns, [5, 0, 5], "out-of-range pattern")
+
+    def test_order_diagnostics(self):
+        data = song([[bytes((44, 1, 0, 0, 0))]], [0] * 256)
+        self.assertIn("input: invalid XM order range",
+                      self.diagnostics(data, "--order-start=2", "--order-end=1", success=False))
+        invalid = data[:64] + bytes((1, 1)) + data[66:]  # 257 orders
+        self.assertIn("input: invalid XM header", self.diagnostics(invalid, success=False))
 
     def test_reader_boundaries(self):
         data = song([[bytes((44, 1, 0, 0, 0))]])
@@ -278,7 +344,13 @@ class CommandTests(unittest.TestCase):
         # The final two bytes are the jump back to the first order.
         pair = [[bytes((i, 1, 0, 0, 0))] for i in (40, 41)]
         self.assemble(pair, [0, 1] * 127)
-        self.reject(pair, [0, 1] * 127 + [0], "(2/240, 257/256)")
+        self.reject(pair, [0, 1] * 127 + [0], "257/256)")
+        if SMS:
+            # The player loses the carry when doubling pattern IDs.
+            unique = [[bytes((i % 64 + 1, 2 + i // 64, 0, 0, 0))] for i in range(129)]
+            self.assemble(unique[:128])
+            self.reject(unique, None, "channel 0: too many patterns or order bytes (129/128")
+            return
 
         # Pattern $EF fits. Splitting the held volume would allocate $F0.
         patterns = [[bytes((44, 1, 0, 0, 0))], [bytes((0, 0, 0x50, 0, 0))],
@@ -291,7 +363,8 @@ class CommandTests(unittest.TestCase):
         rows = [bytes((44, 1, 0, 0, 0))]
         asm = self.assemble([rows, rows], [0, 1, 0, 0, 1])
         self.assertNotIn("phrase_chn0_ptn1:", asm)
-        self.assertIn(".db $FB,$05,$00,$FC\n.db $FE,0\n", asm)
+        orders = "$FB,$05,$00,$FC" if NES else "$00,$00,$00,$00,$00"
+        self.assertIn(f".db {orders}\n.db $FE,0\n", asm)
 
 
 if __name__ == "__main__":

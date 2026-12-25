@@ -4,10 +4,10 @@
 .\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
 .\"      Date: 12/25/2026
 .\"    Manual: xm2nes
-.\"    Source: xm2nes 6.0.3
+.\"    Source: xm2nes
 .\"  Language: English
 .\"
-.TH "XM2NES" "1" "12/25/2026" "xm2nes 6\&.0\&.3" "xm2nes"
+.TH "XM2NES" "1" "12/25/2026" "xm2nes" "xm2nes"
 .\" -----------------------------------------------------------------
 .\" * Define some portability stuff
 .\" -----------------------------------------------------------------
@@ -28,15 +28,35 @@
 .\" * MAIN CONTENT STARTS HERE *
 .\" -----------------------------------------------------------------
 .SH "NAME"
-xm2nes \- converts Fasttracker ][ eXtended Module (XM) files to Kent\*(Aqs NES music format
+xm2nes, xm2gb, xm2gg, xm2sms, xm2gba \- convert FastTracker II XM files to assembly for Kent\*(Aqs music players
 .SH "SYNOPSIS"
-.HP \w'\fBxm2nes\fR\ 'u
-\fBxm2nes\fR [\fBoption\fR...] {file}
+.HP \w'\ 'u
+{\fBxm2nes\fR | \fBxm2gb\fR | \fBxm2gg\fR | \fBxm2sms\fR | \fBxm2gba\fR} [\fBoption\fR...] {file}
 .SH "DESCRIPTION"
 .PP
+Choose
 \fBxm2nes\fR
-reads an eXtended Module (XM) file and converts it to the format used by Kent\*(Aqs NES music player\&.
+for NES,
+\fBxm2gb\fR
+for Game Boy,
+\fBxm2gg\fR
+for Game Gear,
+\fBxm2sms\fR
+for Master System with FM, or
+\fBxm2gba\fR
+for Game Boy Advance\&. The converter reads XM patterns and writes assembly\&. The player project supplies instrument definitions and any samples\&.
 .SH "OPTIONS"
+.PP
+\fB\-\-asm\fR=\fIname\fR
+.RS 4
+Game Boy accepts
+rgbds
+(default) or
+wla\-dx\&. The other players each accept their own assembler only\&. NES uses
+xorcyst, Game Gear and Master System use
+wla\-dx, and Game Boy Advance uses
+gnu\&.
+.RE
 .PP
 \fB\-\-output\fR=\fIfile\fR
 .RS 4
@@ -46,8 +66,7 @@ Store the output in
 .PP
 \fB\-\-channels\fR=\fIchannels\fR
 .RS 4
-Only process the channels defined by the list of
-\fIchannels\fR\&.
+Select zero\-based channels separated by commas\&. Omitted channels retain their slots\&. NES uses channels 0 through 4, including DMC on channel 4\&. Master System uses channels 0 through 12\&. Select channels explicitly to exclude active XM channels beyond that range\&. Other players use 0 through 3\&.
 .RE
 .PP
 \fB\-\-instruments\-map\fR=\fIfile\fR
@@ -58,25 +77,24 @@ Reads instrument mapping information from
 .PP
 \fB\-\-label\-prefix\fR=\fIprefix\fR
 .RS 4
-Prefix 6502 assembly labels by
-\fIprefix\fR\&.
+Use
+\fIprefix\fR
+instead of the input file stem for assembly labels\&.
 .RE
 .PP
 \fB\-\-order\-start\fR=\fIoffset\fR
 .RS 4
-Start reading pattern order table from
-\fIoffset\fR\&.
+Start at the given zero\-based order (default 0)\&.
 .RE
 .PP
 \fB\-\-order\-end\fR=\fIoffset\fR
 .RS 4
-Stop reading pattern order table at
-\fIoffset\fR\&.
+Include orders through this index (default last order)\&.
 .RE
 .PP
 \fB\-\-verbose\fR
 .RS 4
-Print progress information to standard output\&.
+Print the XM header on standard error\&.
 .RE
 .PP
 \fB\-\-help\fR
@@ -86,7 +104,7 @@ Give a help list\&.
 .PP
 \fB\-\-usage\fR
 .RS 4
-Give a short usage message\&.
+Show the same options as \-\-help\&.
 .RE
 .PP
 \fB\-\-version\fR
@@ -96,110 +114,44 @@ Print program version\&.
 .SH "FILES"
 .SS "Instrument Mapping File"
 .PP
-This input file is optional; it enables custom mapping of input instruments to output instruments\&. The file is a plaintext file, each line containing one or more name:value pairs\&. Example:
-.PP
+Map one XM instrument per line\&. Blank lines and lines starting with
+#
+are ignored\&. This example maps instrument 10 to index 0 and lowers its notes by six semitones\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
 source:10 target:0 transpose:\-6
+.fi
+.if n \{\
+.RE
+.\}
 .PP
-The above line tells the converter to map instrument 10 in the input to instrument 0 in the output, and to transpose each note for that instrument by \-6 in the output\&.
+The source is 1 to 128\&. Target defaults to source minus one and transpose defaults to zero\&. Explicit targets range from 0 to 63\&. Transposition accepts \-1000 to 1000\&. Numbers can use decimal, hexadecimal (0x) or octal (leading zero)\&.
 .PP
-When
-\fB\-\-instruments\-map\fR
-is supplied, every instrument referenced by an active channel must be listed in the map file (unlisted instruments are rejected rather than defaulting to identity)\&. Valid ranges are
-source
-1\&.\&.128,
-target
-0\&.\&.31 for tonal channels (0\&.\&.3, limited by 8\-bit 8\-byte table indexing in the NES player) and 0\&.\&.63 for DMC channel 4 (including transposed sample indices), and
-transpose
-within \-1000\&.\&.1000\&.
-.SS "Output"
+Without a map all players use source minus one\&. With a map NES requires entries for used instruments\&. Other players retain the default for omitted instruments\&. NES tonal targets must fit in 0 to 31\&. DMC uses sample indices 0 to 63\&. A nonzero DMC transpose adds both the note and the transpose to the mapped index\&.
+.SS "Player limits"
 .PP
-The output is assembly source code\&.
+Shared tables allow 240 patterns and 256 order bytes including jumps\&. NES compresses repeated orders\&. Master System has independent tables with 128 patterns and 256 order bytes per track\&.
 .SH "EXAMPLES"
-.PP
-To convert
-mysong\&.xm:
-.PP
-\fB xm2nes mysong\&.xm \fR
-.PP
-To convert only channels 0 and 2 of
-mysong\&.xm:
-.PP
-\fB xm2nes \-\-channels=0,2 mysong\&.xm \fR
-.PP
-To convert only the order table range [3,5] of
-mysong\&.xm, and call the result "middle":
-.PP
-\fB xm2nes \-\-order\-start=3 \-\-order\-end=5 \-\-label\-prefix=middle mysong\&.xm \fR
-.SH "UNSUPPORTED EFFECTS"
-.PP
-The following effects are not supported, or only partially supported, in this version\&. Unsupported effects are ignored by the converter\&.
-.PP
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
-.\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-8 (set panning position)\&. The NES audio hardware doesn\*(Aqt support panning\&.
-.RE
 .sp
+.if n \{\
 .RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
 .\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-9 (set sample offset)\&. (Would make sense to implement for DMC\&.)
+.nf
+xm2nes \-\-channels=0,2 mysong\&.xm
+xm2gb \-\-asm=wla\-dx \-\-output=song\&.inc song\&.xm
+xm2gg \-\-order\-start=3 \-\-order\-end=5 \-\-label\-prefix=middle song\&.xm
+xm2sms \-\-instruments\-map=instruments\&.txt song\&.xm
+xm2gba \-\-output=song_data\&.s song\&.xm
+.fi
+.if n \{\
 .RE
-.sp
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
 .\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-B (position jump)\&.
-.RE
-.sp
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
-.\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-D (pattern break)\&.
-.RE
-.sp
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
-.\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-E\&. Only EC (note cut) is supported\&.
-.RE
-.sp
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
-.\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-G and above\&.
-.RE
-.sp
+.SH "EFFECTS"
+.PP
+The converters support a subset of XM effects\&. Unsupported effects such as position jumps and pattern breaks are ignored\&. Extended effects include pulse modulation (E8x) and note cuts (ECx)\&. NES omits panning\&. Global volume is available for Game Boy, Game Gear and Master System\&.
 .SH "AUTHOR"
 .PP
 \fBKent Hansen\fR

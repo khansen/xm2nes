@@ -41,34 +41,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: khansen/nesdev
-          ref: eca518a94a419ad4aba48ec503d8e8c83bfdd9de
+          ref: 5a3cf3284c4876bd48cf81498517b3c0dd75b979
           path: nesdev
+          persist-credentials: false
+      - name: Check out the approved gbdev songs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: khansen/gbdev
+          ref: 9363e1dc912e65f1a8c32f7f9a107890b1e2308c
+          path: gbdev
           persist-credentials: false
       - name: Test installation, song conversion and removal
         run: |
-          prefix="$RUNNER_TEMP/xm2nes-install"
+          stage="$RUNNER_TEMP/xm-suite"
+          prefix="$stage/usr"
           {
-            make install prefix="$prefix" MANBASE="$prefix/share/man"
-            cmp xm2nes "$prefix/bin/xm2nes"
-            gzip -dc "$prefix/share/man/man1/xm2nes.1.gz" | cmp - xm2nes.1
-            export PATH="$prefix/bin:$PATH"
-            xm2nes --version
-            (
-              cd nesdev
-              for song in music/*/song*.xm; do
-                make -B -C "$(dirname "$song")" "$(basename "$song" .xm).inc"
-              done
-              make -B -C games/tear-rescue title.inc fanfare.inc death.inc
-              # Compare with the reviewed sources, allowing a newer converter version.
-              version=$(xm2nes --version | head -1)
-              for file in music/*/song*.inc games/tear-rescue/*.inc; do
-                git show "HEAD:$file" | sed "1s/ by xm2nes [0-9.]*$/ by $version/" |
-                  diff -u - "$file"
-              done
-            )
-            make uninstall prefix="$prefix" MANBASE="$prefix/share/man"
-            test ! -e "$prefix/bin/xm2nes"
-            test ! -e "$prefix/share/man/man1/xm2nes.1.gz"
+            make install DESTDIR="$stage" prefix=/usr
+            tools=(xm2nes xm2gb xm2gg xm2sms xm2gba)
+            for tool in "${tools[@]}"; do
+              cmp "$tool" "$prefix/bin/$tool"
+              gzip -dc "$prefix/share/man/man1/$tool.1.gz" | cmp - xm2nes.1
+            done
+            python3 tests/check_songs.py "$prefix/bin" nesdev gbdev
+            make uninstall DESTDIR="$stage" prefix=/usr
+            test -z "$(find "$stage" -type f -print)"
           } 2>&1 | tee "$RUNNER_TEMP/xm2nes-ci/install.log"
       - name: Upload logs
         if: ${{ !cancelled() }}

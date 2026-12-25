@@ -12,18 +12,21 @@
   <refentrytitle>xm2nes</refentrytitle>
   <manvolnum>1</manvolnum>
   <refmiscinfo class="source">xm2nes</refmiscinfo>
-  <refmiscinfo class="version">6.0.3</refmiscinfo>
   <refmiscinfo class="manual">xm2nes</refmiscinfo>
 </refmeta>
 
 <refnamediv>
 <refname>xm2nes</refname>
-<refpurpose>converts Fasttracker ][ eXtended Module (XM) files to Kent's NES music format</refpurpose>
+<refname>xm2gb</refname>
+<refname>xm2gg</refname>
+<refname>xm2sms</refname>
+<refname>xm2gba</refname>
+<refpurpose>convert FastTracker II XM files to assembly for Kent's music players</refpurpose>
 </refnamediv>
 
 <refsynopsisdiv>
 <cmdsynopsis>
-<command>xm2nes</command>
+<group choice="req"><arg choice="plain"><command>xm2nes</command></arg><arg choice="plain"><command>xm2gb</command></arg><arg choice="plain"><command>xm2gg</command></arg><arg choice="plain"><command>xm2sms</command></arg><arg choice="plain"><command>xm2gba</command></arg></group>
 <arg choice="opt" rep="repeat">
   <option>option</option>
 </arg>
@@ -33,13 +36,26 @@
 
 <refsect1><title>Description</title>
 <para>
-<command>xm2nes</command> reads an eXtended Module (XM) file and
-converts it to the format used by Kent's NES music player.
+Choose <command>xm2nes</command> for NES, <command>xm2gb</command> for Game Boy,
+<command>xm2gg</command> for Game Gear, <command>xm2sms</command> for Master System
+with FM, or <command>xm2gba</command> for Game Boy Advance.
+The converter reads XM patterns and writes assembly. The player project supplies
+instrument definitions and any samples.
 </para>
 </refsect1>
 
 <refsect1><title>Options</title>
 <variablelist>
+<varlistentry>
+<term><option>--asm</option>=<parameter>name</parameter></term>
+<listitem><para>
+Game Boy accepts <literal>rgbds</literal> (default) or <literal>wla-dx</literal>.
+The other players each accept their own assembler only.
+NES uses <literal>xorcyst</literal>, Game Gear and Master System use
+<literal>wla-dx</literal>, and Game Boy Advance uses <literal>gnu</literal>.
+</para></listitem>
+</varlistentry>
+
 
 <varlistentry>
 <term>
@@ -60,7 +76,10 @@ standard output.
 </term>
 <listitem>
 <para>
-Only process the channels defined by the list of <parameter>channels</parameter>.
+Select zero-based channels separated by commas. Omitted channels retain
+their slots. NES uses channels 0 through 4, including DMC on channel 4.
+Master System uses channels 0 through 12. Select channels explicitly
+to exclude active XM channels beyond that range. Other players use 0 through 3.
 </para>
 </listitem>
 </varlistentry>
@@ -82,7 +101,7 @@ Reads instrument mapping information from <parameter>file</parameter>.
 </term>
 <listitem>
 <para>
-Prefix 6502 assembly labels by <parameter>prefix</parameter>.
+Use <parameter>prefix</parameter> instead of the input file stem for assembly labels.
 </para>
 </listitem>
 </varlistentry>
@@ -93,7 +112,7 @@ Prefix 6502 assembly labels by <parameter>prefix</parameter>.
 </term>
 <listitem>
 <para>
-Start reading pattern order table from <parameter>offset</parameter>.
+Start at the given zero-based order (default 0).
 </para>
 </listitem>
 </varlistentry>
@@ -104,7 +123,7 @@ Start reading pattern order table from <parameter>offset</parameter>.
 </term>
 <listitem>
 <para>
-Stop reading pattern order table at <parameter>offset</parameter>.
+Include orders through this index (default last order).
 </para>
 </listitem>
 </varlistentry>
@@ -115,7 +134,7 @@ Stop reading pattern order table at <parameter>offset</parameter>.
 </term>
 <listitem>
 <para>
-Print progress information to standard output.
+Print the XM header on standard error.
 </para>
 </listitem>
 </varlistentry>
@@ -137,7 +156,7 @@ Give a help list.
 </term>
 <listitem>
 <para>
-Give a short usage message.
+Show the same options as --help.
 </para>
 </listitem>
 </varlistentry>
@@ -160,106 +179,47 @@ Print program version.
 <title>Files</title>
 <refsect2>
 <title>Instrument Mapping File</title>
+<para>Map one XM instrument per line. Blank lines and lines starting with
+<literal>#</literal> are ignored. This example maps instrument 10 to index
+0 and lowers its notes by six semitones.</para>
+<programlisting>source:10 target:0 transpose:-6</programlisting>
 <para>
-This input file is optional; it enables custom mapping of input
-instruments to output instruments. The file is a plaintext file, each
-line containing one or more name:value pairs. Example:
+The source is 1 to 128. Target defaults to source minus one and transpose
+defaults to zero. Explicit targets range from 0 to 63. Transposition accepts
+-1000 to 1000. Numbers can use decimal, hexadecimal (0x) or octal (leading zero).
 </para>
 <para>
-source:10 target:0 transpose:-6
-</para>
-<para>
-The above line tells the converter to map instrument 10 in the
-input to instrument 0 in the output, and to transpose each note
-for that instrument by -6 in the output.
-</para>
-<para>
-When <option>--instruments-map</option> is supplied, every instrument
-referenced by an active channel must be listed in the map file (unlisted
-instruments are rejected rather than defaulting to identity). Valid ranges
-are <literal>source</literal> 1..128, <literal>target</literal> 0..31 for
-tonal channels (0..3, limited by 8-bit 8-byte table indexing in the NES
-player) and 0..63 for DMC channel 4 (including transposed sample indices),
-and <literal>transpose</literal> within -1000..1000.
+Without a map all players use source minus one. With a map NES requires
+entries for used instruments. Other players retain the default for omitted
+instruments. NES tonal targets must fit in 0 to 31. DMC uses sample indices
+0 to 63. A nonzero DMC transpose adds both the note and the transpose to
+the mapped index.
 </para>
 </refsect2>
 <refsect2>
-<title>Output</title>
-<para>
-The output is assembly source code.
-</para>
+<title>Player limits</title>
+<para>Shared tables allow 240 patterns and 256 order bytes including jumps.
+NES compresses repeated orders. Master System has independent tables with
+128 patterns and 256 order bytes per track.</para>
 </refsect2>
 </refsect1>
 
 <refsect1>
 <title>Examples</title>
-<para>
-To convert <literal>mysong.xm</literal>:
-</para>
-<para>
-<userinput>
-xm2nes mysong.xm
-</userinput>
-</para>
-<para>
-To convert only channels 0 and 2 of <literal>mysong.xm</literal>:
-</para>
-<para>
-<userinput>
-xm2nes --channels=0,2 mysong.xm
-</userinput>
-</para>
-<para>
-To convert only the order table range [3,5] of <literal>mysong.xm</literal>,
-and call the result "middle":
-</para>
-<para>
-<userinput>
-xm2nes --order-start=3 --order-end=5 --label-prefix=middle mysong.xm
-</userinput>
-</para>
+<programlisting>xm2nes --channels=0,2 mysong.xm
+xm2gb --asm=wla-dx --output=song.inc song.xm
+xm2gg --order-start=3 --order-end=5 --label-prefix=middle song.xm
+xm2sms --instruments-map=instruments.txt song.xm
+xm2gba --output=song_data.s song.xm</programlisting>
 </refsect1>
 
 <refsect1>
-<title>Unsupported Effects</title>
+<title>Effects</title>
 <para>
-The following effects are not supported, or only partially supported,
-in this version. Unsupported effects are ignored by the converter.
-</para>
-<para>
-<itemizedlist>
-<listitem>
-<para>
-8 (set panning position). The NES audio hardware doesn't support panning.
-</para>
-</listitem>
-<listitem>
-<para>
-9 (set sample offset). (Would make sense to implement for DMC.)
-</para>
-</listitem>
-<listitem>
-<para>
-B (position jump).
-</para>
-</listitem>
-<listitem>
-<para>
-D (pattern break).
-</para>
-</listitem>
-<listitem>
-<para>
-E. Only EC (note cut) is supported.
-</para>
-</listitem>
-<listitem>
-<para>
-G and above.
-</para>
-</listitem>
-</itemizedlist>
+The converters support a subset of XM effects. Unsupported effects such
+as position jumps and pattern breaks are ignored. Extended effects include
+pulse modulation (E8x) and note cuts (ECx). NES omits panning.
+Global volume is available for Game Boy, Game Gear and Master System.
 </para>
 </refsect1>
-
 </refentry>

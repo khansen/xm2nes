@@ -1,4 +1,7 @@
+Build with GNU Make and a POSIX C compiler.
 
-		xm2nes installation
+    make
+    make install prefix="$HOME/.local"
 
-Just do "make" followed by "make install".
+The default prefix is /usr/local. Use the same prefix with make uninstall.
+Set DESTDIR to stage the executables and manual pages for packaging.

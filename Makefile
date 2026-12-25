@@ -35,18 +35,67 @@ install: all
 	@set -e; for tool in $(TOOLS); do \
 		$(INSTALL) -m 0755 "$$tool" "$(DESTDIR)$(bindir)/$$tool"; \
 		$(INSTALL) -m 0644 xm2nes.1 "$(DESTDIR)$(mandir)/man1/$$tool.1"; \
+		gzip -f "$(DESTDIR)$(mandir)/man1/$$tool.1"; \
 	done
 
 uninstall:
 	@set -e; for tool in $(TOOLS); do \
-		rm -f "$(DESTDIR)$(bindir)/$$tool" "$(DESTDIR)$(mandir)/man1/$$tool.1"; \
+		rm -f "$(DESTDIR)$(bindir)/$$tool" "$(DESTDIR)$(mandir)/man1/$$tool.1.gz"; \
 	done
 
+doc: xm2nes-refentry.docbook
+	@echo "Generating man + HTML docs..."
+	@set -e; XSLDIR="$(docbookxsldir)"; \
+	if [ -z "$$XSLDIR" ]; then \
+	  if command -v brew >/dev/null 2>&1; then \
+	    PFX="$$(brew --prefix docbook-xsl 2>/dev/null)"; \
+	  else \
+	    PFX=""; \
+	  fi; \
+	  for d in \
+	    "$$PFX/docbook-xsl" \
+	    "$$PFX/docbook-xsl-nons" \
+	    "$$PFX/share/xsl/docbook-xsl" \
+	    "$$PFX/share/xsl/docbook-xsl-nons" \
+	    /usr/share/xml/docbook/stylesheet/docbook-xsl-nons \
+	    /usr/share/xml/docbook/stylesheet/docbook-xsl \
+	    /opt/local/share/xsl/docbook-xsl-nons \
+	    /opt/local/share/xsl/docbook-xsl \
+	    /usr/share/sgml/docbook/xsl-stylesheets \
+	    /sw/share/xml/xsl/docbook-xsl ; do \
+	    if [ -f "$$d/manpages/docbook.xsl" ]; then \
+	      XSLDIR="$$d"; \
+	      break; \
+	    fi; \
+	  done; \
+	fi; \
+	if [ -z "$$XSLDIR" ]; then \
+	  echo "Error: DocBook XSL stylesheets not found."; \
+	  echo "Try: make docbookxsldir=\"$$PFX/docbook-xsl\" doc"; \
+	  exit 1; \
+	fi; \
+	mkdir -p doc; \
+	tmp=$$(mktemp -d doc/.man.XXXXXX); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	XSLDIR=$$(cd "$$XSLDIR" && pwd); \
+	(cd "$$tmp" && xsltproc "$$XSLDIR/manpages/docbook.xsl" "$(CURDIR)/$<"); \
+	mv "$$tmp/xm2nes.1" xm2nes.1; \
+	xsltproc "$$XSLDIR/html/docbook.xsl" $< > doc/index.html; \
+	echo "Documentation generated."
+
 test: all
-	$(PYTHON) tests/test_commands.py
-	$(PYTHON) tests/test_xm2nes.py
+	XM_VERSION="$(VERSION)" $(PYTHON) tests/test_suite.py
+	XM2NES="$(CURDIR)/xm2nes" $(PYTHON) tests/test_xm2nes.py
+	@set -e; for tool in $(TOOLS); do \
+		echo "Testing $$tool"; \
+		export XM_TOOL="$(CURDIR)/$$tool"; \
+		$(PYTHON) tests/test_commands.py; \
+		if [ "$$tool" != xm2nes ]; then $(PYTHON) tests/test_volume.py; fi; \
+	done
+	XM_TOOL="$(CURDIR)/xm2gb" XM_ASM=wla-dx $(PYTHON) tests/test_commands.py
+	XM_TOOL="$(CURDIR)/xm2gb" XM_ASM=wla-dx $(PYTHON) tests/test_volume.py
 
 clean:
 	rm -f $(COMMON) $(TOOLS:xm2%=main-%.o) $(TOOLS)
 
-.PHONY: all clean install uninstall test
+.PHONY: all clean install uninstall test doc

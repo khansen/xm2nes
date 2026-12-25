@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-XM2NES = os.path.join(ROOT, "xm2nes")
+XM2NES = os.environ.get("XM2NES", os.path.join(ROOT, "xm2nes"))
 
 
 def build_minimal_xm(

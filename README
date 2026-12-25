@@ -1,13 +1,17 @@
-This is xm2nes, a tool that converts Fasttracker ][ eXtended Module (XM)
-files to a format suitable for use by Kent's NES music player.
+XM converters for Kent's music players
 
-See INSTALL for installation instructions.
+  xm2nes              NES                  XORcyst
+  xm2gb               Game Boy             RGBDS
+  xm2gb --asm=wla-dx  Game Boy             WLA-DX
+  xm2gg               Game Gear            WLA-DX
+  xm2sms              Master System + FM   WLA-DX
+  xm2gba              Game Boy Advance     GNU assembler
 
-See doc/index.html for documentation, or do "man xm2nes" after
-installation.
+Run make to build the suite and make test to run the tests with Python 3.
+See INSTALL for installation and doc/index.html for usage.
 
-Run "make test" with Python 3 to build xm2nes and run the converter tests.
-CI also checks installation and removal on Ubuntu and macOS, then runs
-the tests with Clang's address and undefined behavior sanitizers on Linux.
-
-CI compares the converted songs with the approved nesdev sources.
+Use xm2gg and xm2sms in place of the two WLA-DX converter builds formerly
+called xm2gb. For Game Boy projects using WLA-DX, pass --asm=wla-dx
+directly to xm2gb. Renaming the executable keeps its original player.
+When an XM has fewer channels than the player, the converter now marks
+the remaining tracks as disabled so the player reads the header correctly.
