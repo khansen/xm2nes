@@ -15,24 +15,46 @@
     along with xm2nes.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#ifndef XM2NES_H
-#define XM2NES_H
+#ifndef CONVERT_H
+#define CONVERT_H
 
 #include "xm.h"
 #include "instrmap.h"
 
-struct xm2nes_options {
-    int channels;
+enum player { NES, GB, GG, SMS, GBA };
+enum syntax { XORCYST, RGBDS, WLA_DX, GNU_AS };
+
+struct options {
+    enum player player;
+    enum syntax syntax;
+    int tracks;
+    unsigned int channels;
     const struct instr_mapping *instr_map;
     const char *label_prefix;
     const char *input_filename;
     const char *program_version;
-    int order_start_offset;
-    int order_end_offset;
+    int start, end;
 };
 
-int convert_xm_to_nes(const struct xm *,
-                      const struct xm2nes_options *,
-                      FILE *);
+struct pattern {
+    unsigned char *data;
+    int size;
+};
+
+struct track {
+    struct pattern *patterns;
+    int count;
+    unsigned char orders[256];
+    int length, offset;
+};
+
+struct song {
+    int slots, tempo;
+    struct track tracks[XM_MAX_CHANNELS];
+};
+
+int run_converter(enum player, int argc, char **argv);
+int convert(const struct xm *, const struct options *, FILE *);
+void write_song(const struct song *, const struct options *, FILE *);
 
 #endif

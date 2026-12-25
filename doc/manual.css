@@ -1,0 +1,13 @@
+body {
+    max-width: 46rem;
+    margin: 2rem auto;
+    padding: 0 1rem 3rem;
+    color: #202632;
+    font: 1rem/1.55 system-ui, sans-serif;
+}
+h2 { margin: 1.6em 0 .5em; line-height: 1.2; }
+dt { font-weight: bold; }
+dd { margin-left: 1.5rem; }
+dd p { margin-top: .3em; }
+pre, code { font: .95em/1.5 ui-monospace, monospace; }
+pre { padding: .8rem 1rem; background: #f1f5f8; overflow-x: auto; }

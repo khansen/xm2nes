@@ -3,11 +3,11 @@
 .\"    Author: Kent Hansen
 .\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
 .\"      Date: 12/25/2026
-.\"    Manual: xm2nes
-.\"    Source: xm2nes 6.0.3
+.\"    Manual: XM converters
+.\"    Source: Kent Hansen
 .\"  Language: English
 .\"
-.TH "XM2NES" "1" "12/25/2026" "xm2nes 6\&.0\&.3" "xm2nes"
+.TH "XM2NES" "1" "12/25/2026" "Kent Hansen" "XM converters"
 .\" -----------------------------------------------------------------
 .\" * Define some portability stuff
 .\" -----------------------------------------------------------------
@@ -28,178 +28,159 @@
 .\" * MAIN CONTENT STARTS HERE *
 .\" -----------------------------------------------------------------
 .SH "NAME"
-xm2nes \- converts Fasttracker ][ eXtended Module (XM) files to Kent\*(Aqs NES music format
+xm2nes \- convert XM music to NES assembly for XORcyst
 .SH "SYNOPSIS"
 .HP \w'\fBxm2nes\fR\ 'u
-\fBxm2nes\fR [\fBoption\fR...] {file}
+\fBxm2nes\fR [\fBoption\fR...] \fIfile\&.xm\fR
 .SH "DESCRIPTION"
 .PP
-\fBxm2nes\fR
-reads an eXtended Module (XM) file and converts it to the format used by Kent\*(Aqs NES music player\&.
+Convert one FastTracker II module (XM 1\&.04 or later) into song data for Kent Hansen\*(Aqs music player\&. The converter reads patterns and orders\&. Your project supplies the player, instrument definitions and any samples\&.
+.PP
+For NES, generate an XORcyst include\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+xm2nes \-\-output=theme\&.inc theme\&.xm
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Include
+theme\&.inc
+in the player project\&. The song starts at
+theme_song\&.
+.PP
+Define
+theme_instrument_table
+in your project\&.
+.SH "CHANNELS"
+.PP
+NES channels 0 and 1 are pulses, 2 is triangle, 3 is noise and 4 is DMC\&.
+.PP
+By default the converter uses all player channels\&. Channel numbers refer to the XM\&. The song header marks missing, empty and unselected channels as disabled and preserves their positions\&.
+.PP
+Additional XM channels beyond the player\*(Aqs range are skipped\&.
 .SH "OPTIONS"
 .PP
-\fB\-\-output\fR=\fIfile\fR
+\fB\-\-output=\fR\fIfile\fR
 .RS 4
-Store the output in
-\fIfile\fR\&. If this option is not specified, the output will be written to standard output\&.
+Write assembly to this file instead of standard output\&. A successful conversion replaces an existing regular file atomically\&. Symbolic links and other non\-regular destinations are refused\&.
 .RE
 .PP
-\fB\-\-channels\fR=\fIchannels\fR
+\fB\-\-asm=\fR\fIname\fR
 .RS 4
-Only process the channels defined by the list of
-\fIchannels\fR\&.
+NES accepts
+xorcyst\&.
 .RE
 .PP
-\fB\-\-instruments\-map\fR=\fIfile\fR
+\fB\-\-channels=\fR\fIlist\fR
 .RS 4
-Reads instrument mapping information from
-\fIfile\fR\&.
+Convert only the listed channels\&. Use comma\-separated decimal numbers without spaces or duplicates\&. For example,
+\fB\-\-channels=0,2\fR
+leaves channel 1 disabled\&.
 .RE
 .PP
-\fB\-\-label\-prefix\fR=\fIprefix\fR
+\fB\-\-order\-start=\fR\fIfirst\fR, \fB\-\-order\-end=\fR\fIlast\fR
 .RS 4
-Prefix 6502 assembly labels by
-\fIprefix\fR\&.
+Select a range of positions in the XM order list, inclusive and numbered from zero\&. Both positions must exist\&. The defaults are the first and last orders\&. Use unpadded decimal indices to avoid interpreting a leading zero as octal\&. Each active track loops back to the start of the selection, regardless of the XM restart position\&.
 .RE
 .PP
-\fB\-\-order\-start\fR=\fIoffset\fR
+\fB\-\-label\-prefix=\fR\fIname\fR
 .RS 4
-Start reading pattern order table from
-\fIoffset\fR\&.
+The input filename without its directory and extension becomes the label prefix\&. If it contains spaces, hyphens or other characters your assembler rejects, set a valid identifier here\&. For example, use
+\fB\-\-label\-prefix=boss\fR
+with
+boss\-theme\&.xm
+to get
+boss_song
+and matching instrument table references\&.
 .RE
 .PP
-\fB\-\-order\-end\fR=\fIoffset\fR
+\fB\-\-instruments\-map=\fR\fIfile\fR
 .RS 4
-Stop reading pattern order table at
-\fIoffset\fR\&.
+Assign XM instruments to player table indices and optionally transpose their notes\&. See Instrument maps below\&.
 .RE
 .PP
 \fB\-\-verbose\fR
 .RS 4
-Print progress information to standard output\&.
+Print the XM header to standard error\&.
 .RE
 .PP
-\fB\-\-help\fR
+\fB\-\-help\fR, \fB\-\-usage\fR
 .RS 4
-Give a help list\&.
-.RE
-.PP
-\fB\-\-usage\fR
-.RS 4
-Give a short usage message\&.
+List the available options and exit\&.
 .RE
 .PP
 \fB\-\-version\fR
 .RS 4
-Print program version\&.
+Print the command name and version and exit\&.
 .RE
-.SH "FILES"
-.SS "Instrument Mapping File"
+.SH "INSTRUMENT MAPS"
 .PP
-This input file is optional; it enables custom mapping of input instruments to output instruments\&. The file is a plaintext file, each line containing one or more name:value pairs\&. Example:
+By default XM instrument 1 selects table entry 0, instrument 2 selects entry 1, and so on\&. To remap an instrument, put one entry per line in a text file\&. This example assigns instrument 1 to entry 0 and instrument 2 to entry 3, one octave lower\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+source:1 target:0
+source:2 target:3 transpose:\-12
+.fi
+.if n \{\
+.RE
+.\}
 .PP
-source:10 target:0 transpose:\-6
-.PP
-The above line tells the converter to map instrument 10 in the input to instrument 0 in the output, and to transpose each note for that instrument by \-6 in the output\&.
-.PP
-When
-\fB\-\-instruments\-map\fR
-is supplied, every instrument referenced by an active channel must be listed in the map file (unlisted instruments are rejected rather than defaulting to identity)\&. Valid ranges are
-source
-1\&.\&.128,
+Use
+\fB\-\-instruments\-map=instruments\&.txt\fR
+to read the file\&. Each source (1 to 128) may appear once\&. Omit
 target
-0\&.\&.31 for tonal channels (0\&.\&.3, limited by 8\-bit 8\-byte table indexing in the NES player) and 0\&.\&.63 for DMC channel 4 (including transposed sample indices), and
-transpose
-within \-1000\&.\&.1000\&.
-.SS "Output"
+to use source minus one\&. Explicit targets range from 0 to 63\&. The optional transpose is a signed number of semitones from \-1000 to 1000, default 0\&. Use decimal, hexadecimal (0x prefix) or octal (leading zero)\&. Blank lines and lines starting with # are ignored\&.
 .PP
-The output is assembly source code\&.
-.SH "EXAMPLES"
+NES tonal indices must fit in 0 to 31\&. Map XM instruments above 32 into that range\&. If you supply a map, include every instrument used by the selected tracks\&.
 .PP
-To convert
-mysong\&.xm:
+Every NES DMC note needs an instrument on the same row, with or without a map\&. Its target selects a sample from 0 to 63\&. A nonzero transpose selects a sample by adding the XM note number (C\-0 is 1) and the transpose to the target\&. The result must also be in range\&. Supply the sample table and sample data separately\&.
+.SH "EFFECTS"
 .PP
-\fB xm2nes mysong\&.xm \fR
-.PP
-To convert only channels 0 and 2 of
-mysong\&.xm:
-.PP
-\fB xm2nes \-\-channels=0,2 mysong\&.xm \fR
-.PP
-To convert only the order table range [3,5] of
-mysong\&.xm, and call the result "middle":
-.PP
-\fB xm2nes \-\-order\-start=3 \-\-order\-end=5 \-\-label\-prefix=middle mysong\&.xm \fR
-.SH "UNSUPPORTED EFFECTS"
-.PP
-The following effects are not supported, or only partially supported, in this version\&. Unsupported effects are ignored by the converter\&.
-.PP
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
-.\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-8 (set panning position)\&. The NES audio hardware doesn\*(Aqt support panning\&.
-.RE
+Use hexadecimal effect parameters\&. The player interprets some commands differently from FastTracker II\&. In particular, 5xy and 6xy select a single effect each\&.
 .sp
+.if n \{\
 .RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
 .\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-9 (set sample offset)\&. (Would make sense to implement for DMC\&.)
+.nf
+0xy, 5xy  Arpeggio (use a nonzero xy for 0xy)
+1xx, 2xx  Pitch slide up, down
+3xx       Tone portamento
+4xy       Vibrato
+6xy, Axy  Volume slide
+7xy       Tremolo
+Cxx       Set volume
+E8x       Pulse modulation
+ECx       Cut note at tick x
+Fxx       Set song speed
+.fi
+.if n \{\
 .RE
-.sp
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
 .\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-B (position jump)\&.
-.RE
-.sp
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
-.\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-D (pattern break)\&.
-.RE
-.sp
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
-.\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-E\&. Only EC (note cut) is supported\&.
-.RE
-.sp
-.RS 4
-.ie n \{\
-\h'-04'\(bu\h'+03'\c
-.\}
-.el \{\
-.sp -1
-.IP \(bu 2.3
-.\}
-G and above\&.
-.RE
-.sp
+.PP
+One Fxx command changes the speed of the whole song\&. Put it on a channel included in the conversion\&. The converter uses XM speed, ignores the BPM field and treats even large Fxx values as speed changes\&.
+.PP
+Key\-off releases a note on tracks with envelopes\&. Volume\-column bytes 0x10 to 0x50 and effects C00 to C40 set 16 levels of volume\&. Both 0x50 in the volume column and C40 select maximum volume\&.
+.PP
+NES DMC accepts sample triggers and speed changes only\&. DMC volume commands are ignored\&. NES has no panning or global volume command\&.
+.PP
+Other effects, including sample offset (9xx), position jump (Bxx) and pattern break (Dxx), are ignored\&. Arrange sections in the order list\&.
+.SH "LIMITS AND DIAGNOSTICS"
+.PP
+The shared song tables allow 240 encoded patterns and 256 order bytes across all active tracks, including two loop bytes per track\&.
+.PP
+NES compresses long runs of the same pattern before checking size\&.
+.PP
+A size warning for a pattern of 256 bytes or more refers to the encoded data for one channel\&. The reference players can read past byte 255\&. On banked cartridges, keep each pattern in one bank unless the player can read across the bank boundary\&. If an order or pattern count exceeds a limit, use a shorter order range or fewer channels\&.
+.PP
+Diagnostics go to standard error\&. Pattern, order, channel and row numbers are zero\-based\&. A pattern can occur at multiple orders\&. Warnings allow conversion to continue\&. The command exits with status 0 on success or a nonzero status on error\&.
 .SH "AUTHOR"
 .PP
 \fBKent Hansen\fR

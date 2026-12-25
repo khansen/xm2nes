@@ -1,0 +1,194 @@
+'\" t
+.\"     Title: xm2gg
+.\"    Author: Kent Hansen
+.\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
+.\"      Date: 12/25/2026
+.\"    Manual: XM converters
+.\"    Source: Kent Hansen
+.\"  Language: English
+.\"
+.TH "XM2GG" "1" "12/25/2026" "Kent Hansen" "XM converters"
+.\" -----------------------------------------------------------------
+.\" * Define some portability stuff
+.\" -----------------------------------------------------------------
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.\" http://bugs.debian.org/507673
+.\" http://lists.gnu.org/archive/html/groff/2009-02/msg00013.html
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.ie \n(.g .ds Aq \(aq
+.el       .ds Aq '
+.\" -----------------------------------------------------------------
+.\" * set default formatting
+.\" -----------------------------------------------------------------
+.\" disable hyphenation
+.nh
+.\" disable justification (adjust text to left margin only)
+.ad l
+.\" -----------------------------------------------------------------
+.\" * MAIN CONTENT STARTS HERE *
+.\" -----------------------------------------------------------------
+.SH "NAME"
+xm2gg \- convert XM music to Game Gear assembly for WLA\-DX
+.SH "SYNOPSIS"
+.HP \w'\fBxm2gg\fR\ 'u
+\fBxm2gg\fR [\fBoption\fR...] \fIfile\&.xm\fR
+.SH "DESCRIPTION"
+.PP
+Convert one FastTracker II module (XM 1\&.04 or later) into song data for Kent Hansen\*(Aqs music player\&. The converter reads patterns and orders\&. Your project supplies the player, instrument definitions and any samples\&.
+.PP
+For Game Gear, generate a WLA\-DX include\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+xm2gg \-\-output=theme\&.inc theme\&.xm
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Include
+theme\&.inc
+in the player project\&. The song starts at
+theme_song\&.
+.PP
+Define
+theme_instrument_table
+in your project\&.
+.SH "CHANNELS"
+.PP
+Game Gear channels 0 to 2 are tones and 3 is noise\&.
+.PP
+By default the converter uses all player channels\&. Channel numbers refer to the XM\&. The song header marks missing, empty and unselected channels as disabled and preserves their positions\&.
+.PP
+Additional XM channels beyond the player\*(Aqs range are skipped\&.
+.SH "OPTIONS"
+.PP
+\fB\-\-output=\fR\fIfile\fR
+.RS 4
+Write assembly to this file instead of standard output\&. A successful conversion replaces an existing regular file atomically\&. Symbolic links and other non\-regular destinations are refused\&.
+.RE
+.PP
+\fB\-\-asm=\fR\fIname\fR
+.RS 4
+The assembler is
+wla\-dx\&.
+.RE
+.PP
+\fB\-\-channels=\fR\fIlist\fR
+.RS 4
+Convert only the listed channels\&. Use comma\-separated decimal numbers without spaces or duplicates\&. For example,
+\fB\-\-channels=0,2\fR
+leaves channel 1 disabled\&.
+.RE
+.PP
+\fB\-\-order\-start=\fR\fIfirst\fR, \fB\-\-order\-end=\fR\fIlast\fR
+.RS 4
+Select a range of positions in the XM order list, inclusive and numbered from zero\&. Both positions must exist\&. The defaults are the first and last orders\&. Use unpadded decimal indices to avoid interpreting a leading zero as octal\&. Each active track loops back to the start of the selection, regardless of the XM restart position\&.
+.RE
+.PP
+\fB\-\-label\-prefix=\fR\fIname\fR
+.RS 4
+The input filename without its directory and extension becomes the label prefix\&. If it contains spaces, hyphens or other characters your assembler rejects, set a valid identifier here\&. For example, use
+\fB\-\-label\-prefix=boss\fR
+with
+boss\-theme\&.xm
+to get
+boss_song
+and matching instrument table references\&.
+.RE
+.PP
+\fB\-\-instruments\-map=\fR\fIfile\fR
+.RS 4
+Assign XM instruments to player table indices and optionally transpose their notes\&. See Instrument maps below\&.
+.RE
+.PP
+\fB\-\-verbose\fR
+.RS 4
+Print the XM header to standard error\&.
+.RE
+.PP
+\fB\-\-help\fR, \fB\-\-usage\fR
+.RS 4
+List the available options and exit\&.
+.RE
+.PP
+\fB\-\-version\fR
+.RS 4
+Print the command name and version and exit\&.
+.RE
+.SH "INSTRUMENT MAPS"
+.PP
+By default XM instrument 1 selects table entry 0, instrument 2 selects entry 1, and so on\&. To remap an instrument, put one entry per line in a text file\&. This example assigns instrument 1 to entry 0 and instrument 2 to entry 3, one octave lower\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+source:1 target:0
+source:2 target:3 transpose:\-12
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Use
+\fB\-\-instruments\-map=instruments\&.txt\fR
+to read the file\&. Each source (1 to 128) may appear once\&. Omit
+target
+to use source minus one\&. Explicit targets range from 0 to 63\&. The optional transpose is a signed number of semitones from \-1000 to 1000, default 0\&. Use decimal, hexadecimal (0x prefix) or octal (leading zero)\&. Blank lines and lines starting with # are ignored\&.
+.PP
+Instruments omitted from a map keep their default indices\&.
+.SH "EFFECTS"
+.PP
+Use hexadecimal effect parameters\&. The player interprets some commands differently from FastTracker II\&. In particular, 5xy and 6xy select a single effect each\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+0xy, 5xy  Arpeggio (use a nonzero xy for 0xy)
+1xx, 2xx  Pitch slide up, down
+3xx       Tone portamento
+4xy       Vibrato
+6xy, Axy  Volume slide
+7xy       Tremolo
+Cxx       Set volume
+E8x       Pulse modulation
+ECx       Cut note at tick x
+Fxx       Set song speed
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+One Fxx command changes the speed of the whole song\&. Put it on a channel included in the conversion\&. The converter uses XM speed, ignores the BPM field and treats even large Fxx values as speed changes\&.
+.PP
+Key\-off releases a note on tracks with envelopes\&. Volume\-column bytes 0x10 to 0x50 and effects C00 to C40 set 16 levels of volume\&. Both 0x50 in the volume column and C40 select maximum volume\&.
+.PP
+8xx and volume\-column Cx encode left, center or right panning\&.
+.PP
+Gxx sets global volume\&.
+.PP
+Use
+an initial speed of 1 to 253\&. The converter accepts 254, but this can disable all tracks\&. Avoid FFE and FFF, which encode speeds of 255 and zero\&.
+.PP
+The reference player ignores the encoded panning, tremolo and pulse modulation commands\&.
+.PP
+On Game Gear and Game Boy Advance, an Fxx command can reactivate disabled tracks because the reference players overwrite their speed markers\&. If you use Fxx, select all four channels (0 through 3) and make sure each contains music in the selected orders\&. Otherwise use a constant speed\&.
+.PP
+Other effects, including sample offset (9xx), position jump (Bxx) and pattern break (Dxx), are ignored\&. Arrange sections in the order list\&.
+.SH "LIMITS AND DIAGNOSTICS"
+.PP
+The shared song tables allow 240 encoded patterns and 256 order bytes across all active tracks, including two loop bytes per track\&.
+.PP
+A size warning for a pattern of 256 bytes or more refers to the encoded data for one channel\&. The reference players can read past byte 255\&. On banked cartridges, keep each pattern in one bank unless the player can read across the bank boundary\&. If an order or pattern count exceeds a limit, use a shorter order range or fewer channels\&.
+.PP
+Diagnostics go to standard error\&. Pattern, order, channel and row numbers are zero\-based\&. A pattern can occur at multiple orders\&. Warnings allow conversion to continue\&. The command exits with status 0 on success or a nonzero status on error\&.
+.SH "AUTHOR"
+.PP
+\fBKent Hansen\fR
+.RS 4
+Author
+.RE

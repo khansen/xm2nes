@@ -16,144 +16,118 @@
 */
 
 #include "xm.h"
-#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define read_byte(fp) (unsigned char)fgetc(fp)
-
-/* Reads a short (little-endian) */
-static unsigned short read_ushort(FILE *fp)
+static unsigned int le16(const unsigned char *p)
 {
-    unsigned short result;
-    result = read_byte(fp);        /* Low byte */
-    result |= read_byte(fp) << 8;  /* High byte */
-    return result;
-}
-/* Reads an int (little-endian) */
-static unsigned int read_uint(FILE *fp)
-{
-    unsigned int result;
-    result = read_byte(fp);        /* Low byte */
-    result |= read_byte(fp) << 8;
-    result |= read_byte(fp) << 16;
-    result |= read_byte(fp) << 24;  /* High byte */
-    return result;
+    return p[0] | (p[1] << 8);
 }
 
-static int xm_read_header(FILE *fp, struct xm_header *out)
+static unsigned int le32(const unsigned char *p)
 {
-    fread(&out->id_text, 1, 17, fp);
-    if (strncmp(out->id_text, "Extended Module: ", 17) != 0)
+    return le16(p) | (le16(p + 2) << 16);
+}
+
+static int read_header(FILE *fp, struct xm_header *h)
+{
+    unsigned char data[336];
+    if (fread(data, 1, sizeof(data), fp) != sizeof(data))
+        return XM_PREMATURE_END_OF_FILE_ERROR;
+    if (memcmp(data, "Extended Module: ", 17) || data[37] != 0x1a)
         return XM_FORMAT_ERROR;
-    fread(&out->module_name, 1, 20, fp);
-    out->pad1a = read_byte(fp);
-    assert(out->pad1a == 0x1A);
-    fread(&out->tracker_name, 1, 20, fp);
-    out->version = read_ushort(fp);
-    if (out->version < 0x0104)
+    memcpy(h->module_name, data + 17, 20);
+    memcpy(h->tracker_name, data + 38, 20);
+    h->version = le16(data + 58);
+    if (h->version < 0x0104)
         return XM_VERSION_ERROR;
-    out->header_size = read_uint(fp);
-    if (out->header_size != 0x0114)
+    if (le32(data + 60) != 276)
         return XM_HEADER_SIZE_ERROR;
-    out->song_length = read_ushort(fp);
-    out->restart_position = read_ushort(fp);
-    out->channel_count = read_ushort(fp);
-    out->pattern_count = read_ushort(fp);
-    if (out->song_length > 256 || out->pattern_count > 256)
+    h->song_length = le16(data + 64);
+    h->restart_position = le16(data + 66);
+    h->channel_count = le16(data + 68);
+    h->pattern_count = le16(data + 70);
+    h->instrument_count = le16(data + 72);
+    h->flags = le16(data + 74);
+    h->default_tempo = le16(data + 76);
+    h->default_bpm = le16(data + 78);
+    if (!h->song_length || h->song_length > 256 || h->pattern_count > 256
+        || !h->channel_count || h->channel_count > XM_MAX_CHANNELS
+        || h->instrument_count > 128 || !h->default_tempo || h->default_tempo > 255)
         return XM_FORMAT_ERROR;
-    out->instrument_count = read_ushort(fp);
-    out->flags = read_ushort(fp);
-    out->default_tempo = read_ushort(fp);
-    out->default_bpm = read_ushort(fp);
-    fread(&out->pattern_order_table, 1, 256, fp);
-    assert(ftell(fp) == 0x150);
-    assert(ftell(fp)-0x3C == out->header_size);
+    memcpy(h->pattern_order_table, data + 80, 256);
     return XM_NO_ERROR;
 }
 
-static int xm_read_pattern(FILE *fp, int channel_count, struct xm_pattern *out)
+static int read_pattern(FILE *fp, int channels, struct xm_pattern *pattern)
 {
-    unsigned int header_length;
-    unsigned char packing_type;
-    unsigned short row_count;
-    unsigned short packed_data_size;
-    long pos_before;
-    header_length = read_uint(fp);
-    assert(header_length == 9);
-    packing_type = read_byte(fp);
-    assert(packing_type == 0);
-    row_count = read_ushort(fp);
-    packed_data_size = read_ushort(fp);
-    pos_before = ftell(fp);
-    out->row_count = row_count;
-    out->data = (struct xm_pattern_slot*)malloc(channel_count * row_count * sizeof(struct xm_pattern_slot));
-    memset(out->data, 0, channel_count * row_count * sizeof(struct xm_pattern_slot));
-    if (packed_data_size != 0) {
-        /* unpack pattern data */
-        int row, column;
-        struct xm_pattern_slot *slot;
-        slot = out->data;
-        for (row = 0; row < row_count; ++row) {
-	    for (column = 0; column < channel_count; ++column) {
-	        unsigned char pattern_byte;
-                unsigned char note = 0, instrument = 0, volume = 0, effect_type = 0, effect_param = 0;
-	        pattern_byte = read_byte(fp);
-                if (pattern_byte & 0x80) {
-                    /* compressed */
-                    if (pattern_byte & 0x01)
-		        note = read_byte(fp);
-		    if (pattern_byte & 0x02)
-		        instrument = read_byte(fp);
-		    if (pattern_byte & 0x04)
-		        volume = read_byte(fp);
-		    if (pattern_byte & 0x08)
-		        effect_type = read_byte(fp);
-		    if (pattern_byte & 0x10)
-		        effect_param = read_byte(fp);
-	        } else {
-		    /* uncompressed */
-		    note = pattern_byte;
-		    instrument = read_byte(fp);
-		    volume = read_byte(fp);
-		    effect_type = read_byte(fp);
-		    effect_param = read_byte(fp);
-	        }
-	        slot->note = note;
-	        slot->instrument = instrument;
-	        slot->volume = volume;
-	        /* ### hackensack */
-	        if ((effect_type == 0) && (effect_param != 0)) effect_type = 5; /* arpeggio */
-	        slot->effect_type = effect_type;
-	        slot->effect_param = effect_param;
-                ++slot;
-	    }
+    unsigned char header[9];
+    if (fread(header, 1, sizeof(header), fp) != sizeof(header))
+        return XM_PREMATURE_END_OF_FILE_ERROR;
+    pattern->row_count = le16(header + 5);
+    if (le32(header) != sizeof(header) || header[4] != 0
+        || !pattern->row_count || pattern->row_count > 256)
+        return XM_FORMAT_ERROR;
+
+    int cells = channels * pattern->row_count;
+    pattern->data = calloc(cells, sizeof(*pattern->data));
+    if (!pattern->data)
+        return XM_MEMORY_ERROR;
+    int left = le16(header + 7);
+    if (!left)
+        return XM_NO_ERROR; /* An empty pattern has no packed cells. */
+
+    for (int i = 0; i < cells; ++i) {
+        if (!left--)
+            return XM_FORMAT_ERROR;
+        int flags = fgetc(fp);
+        if (flags == EOF)
+            return XM_PREMATURE_END_OF_FILE_ERROR;
+        struct xm_pattern_slot *slot = &pattern->data[i];
+        if (!(flags & 0x80)) {
+            slot->note = flags;
+            flags = 0x1e; /* Unpacked, with four more bytes to read. */
         }
-        assert(ftell(fp) == pos_before + packed_data_size);
+        unsigned char *fields[] = { &slot->note, &slot->instrument, &slot->volume,
+                                    &slot->effect_type, &slot->effect_param };
+        for (int field = 0; field < 5; ++field) {
+            if (flags & (1 << field)) {
+                if (!left--)
+                    return XM_FORMAT_ERROR;
+                int value = fgetc(fp);
+                if (value == EOF)
+                    return XM_PREMATURE_END_OF_FILE_ERROR;
+                *fields[field] = value;
+            }
+        }
+        if (slot->effect_type == 0 && slot->effect_param)
+            slot->effect_type = 5; /* Player arpeggio */
     }
-    return XM_NO_ERROR;
+    return left ? XM_FORMAT_ERROR : XM_NO_ERROR;
+}
+
+static void free_patterns(struct xm_pattern *patterns, int count)
+{
+    for (int i = 0; i < count; ++i)
+        free(patterns[i].data);
+    free(patterns);
 }
 
 int xm_read(FILE *fp, struct xm *xm)
 {
-    /* read header */
-    int ret = xm_read_header(fp, &xm->header);
+    int ret = read_header(fp, &xm->header);
     if (ret)
         return ret;
-    /* read patterns */
-    if (xm->header.pattern_count > 0) {
-        xm->patterns = (struct xm_pattern*)calloc(xm->header.pattern_count, sizeof(struct xm_pattern));
-        if (!xm->patterns)
-            return XM_FORMAT_ERROR;
-    } else {
-        xm->patterns = NULL;
-    }
-    {
-        int i;
-        for (i = 0; i < xm->header.pattern_count; ++i) {
-            ret = xm_read_pattern(fp, xm->header.channel_count, &xm->patterns[i]);
-            if (ret)
-                return ret;
+    if (!xm->header.pattern_count)
+        return XM_FORMAT_ERROR;
+    xm->patterns = calloc(xm->header.pattern_count, sizeof(*xm->patterns));
+    if (!xm->patterns)
+        return XM_MEMORY_ERROR;
+    for (int i = 0; i < xm->header.pattern_count; ++i) {
+        ret = read_pattern(fp, xm->header.channel_count, &xm->patterns[i]);
+        if (ret) {
+            free_patterns(xm->patterns, i + 1);
+            return ret;
         }
     }
     return XM_NO_ERROR;
@@ -180,22 +154,7 @@ void xm_print_header(const struct xm_header *head, FILE *fp)
     fprintf(fp, "Default BPM: %d\n", head->default_bpm);
 }
 
-void xm_print_pattern(const struct xm *xm, int pindex, FILE *fp)
-{
-    int row;
-    const struct xm_pattern *pat = &xm->patterns[pindex];
-    for (row = 0; row < pat->row_count; ++row) {
-        const struct xm_pattern_slot *slot = &pat->data[row * xm->header.channel_count];
-        fprintf(fp, "%.2x: %.2x %.2x %.2x %.2x %.2x\n",
-                row, slot->note, slot->instrument, slot->volume,
-                slot->effect_type, slot->effect_param);
-    }
-}
-
 void xm_destroy(struct xm *xm)
 {
-    int i;
-    for (i = 0; i < xm->header.pattern_count; ++i)
-        free(xm->patterns[i].data);
-    free(xm->patterns);
+    free_patterns(xm->patterns, xm->header.pattern_count);
 }

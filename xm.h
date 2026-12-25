@@ -20,13 +20,12 @@
 
 #include <stdio.h>
 
+#define XM_MAX_CHANNELS 32
+
 struct xm_header {
-    char id_text[17];
     char module_name[20];
-    char pad1a;
     char tracker_name[20];
     unsigned short version;
-    unsigned int header_size;
     unsigned short song_length;
     unsigned short restart_position;
     unsigned short channel_count;
@@ -61,10 +60,10 @@ struct xm {
 #define XM_VERSION_ERROR 2
 #define XM_HEADER_SIZE_ERROR 3
 #define XM_PREMATURE_END_OF_FILE_ERROR 4
+#define XM_MEMORY_ERROR 5
 
 int xm_read(FILE *, struct xm *);
 void xm_print_header(const struct xm_header *, FILE *);
-void xm_print_pattern(const struct xm *, int, FILE *);
 void xm_destroy(struct xm *);
 
 #endif

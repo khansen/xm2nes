@@ -1,7 +1,9 @@
 packages
 *.o
-xm2nes
-
-
+/xm2nes
+/xm2gb
+/xm2gg
+/xm2sms
+/xm2gba
 __pycache__/
 *.pyc

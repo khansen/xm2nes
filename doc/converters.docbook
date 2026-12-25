@@ -1,0 +1,249 @@
+<!-- Select a command or the combined HTML reference with profile.condition. -->
+<refentry id="converters">
+<refentryinfo>
+  <author><firstname>Kent</firstname><surname>Hansen</surname><contrib>Author</contrib></author>
+</refentryinfo>
+<refmeta>
+  <refentrytitle condition="html">XM converters</refentrytitle>
+  <refentrytitle condition="xm2nes">xm2nes</refentrytitle>
+  <refentrytitle condition="xm2gb">xm2gb</refentrytitle>
+  <refentrytitle condition="xm2gg">xm2gg</refentrytitle>
+  <refentrytitle condition="xm2sms">xm2sms</refentrytitle>
+  <refentrytitle condition="xm2gba">xm2gba</refentrytitle>
+  <manvolnum>1</manvolnum>
+  <refmiscinfo class="source">Kent Hansen</refmiscinfo>
+  <refmiscinfo class="manual">XM converters</refmiscinfo>
+</refmeta>
+<refnamediv>
+  <refname condition="xm2nes;html">xm2nes</refname>
+  <refname condition="xm2gb;html">xm2gb</refname>
+  <refname condition="xm2gg;html">xm2gg</refname>
+  <refname condition="xm2sms;html">xm2sms</refname>
+  <refname condition="xm2gba;html">xm2gba</refname>
+  <refpurpose condition="html">convert FastTracker II modules to assembly for Kent Hansen's music players</refpurpose>
+  <refpurpose condition="xm2nes">convert XM music to NES assembly for XORcyst</refpurpose>
+  <refpurpose condition="xm2gb">convert XM music to Game Boy assembly for RGBDS or WLA-DX</refpurpose>
+  <refpurpose condition="xm2gg">convert XM music to Game Gear assembly for WLA-DX</refpurpose>
+  <refpurpose condition="xm2sms">convert XM music to Master System PSG and FM assembly for WLA-DX</refpurpose>
+  <refpurpose condition="xm2gba">convert XM music to Game Boy Advance assembly for GNU as</refpurpose>
+</refnamediv>
+
+<refsynopsisdiv>
+  <cmdsynopsis>
+    <command condition="xm2nes">xm2nes</command>
+    <command condition="xm2gb">xm2gb</command>
+    <command condition="xm2gg">xm2gg</command>
+    <command condition="xm2sms">xm2sms</command>
+    <command condition="xm2gba">xm2gba</command>
+    <group choice="req" condition="html">
+      <arg choice="plain">xm2nes</arg>
+      <arg choice="plain">xm2gb</arg>
+      <arg choice="plain">xm2gg</arg>
+      <arg choice="plain">xm2sms</arg>
+      <arg choice="plain">xm2gba</arg>
+    </group>
+    <arg choice="opt" rep="repeat"><option>option</option></arg>
+    <arg choice="plain"><replaceable>file.xm</replaceable></arg>
+  </cmdsynopsis>
+</refsynopsisdiv>
+
+<refsect1><title>Description</title>
+<para>Convert one FastTracker II module (XM 1.04 or later) into song data
+for Kent Hansen's music player. The converter reads patterns and orders.
+Your project supplies the player, instrument definitions and any samples.</para>
+
+<para condition="xm2nes;html">For NES, generate an XORcyst include.</para>
+<programlisting condition="xm2nes;html">xm2nes --output=theme.inc theme.xm</programlisting>
+<para condition="xm2gb;html">For Game Boy, choose RGBDS (the default) or WLA-DX.</para>
+<programlisting condition="xm2gb;html">xm2gb --output=theme.inc theme.xm
+xm2gb --asm=wla-dx --output=theme.inc theme.xm</programlisting>
+<para condition="xm2gg;html">For Game Gear, generate a WLA-DX include.</para>
+<programlisting condition="xm2gg;html">xm2gg --output=theme.inc theme.xm</programlisting>
+<para condition="xm2sms;html">For Master System with FM, generate a WLA-DX include.</para>
+<programlisting condition="xm2sms;html">xm2sms --output=theme.inc theme.xm</programlisting>
+<para condition="xm2nes;xm2gb;xm2gg;xm2sms;html">Include <filename>theme.inc</filename>
+in the player project. The song starts at <literal>theme_song</literal>.</para>
+
+<para condition="xm2gba;html">For Game Boy Advance, assemble the output with GNU as
+and link the resulting object with your player.</para>
+<programlisting condition="xm2gba;html">xm2gba --output=theme.s theme.xm</programlisting>
+<para condition="xm2gba;html">The Game Boy Advance object exports
+<literal>theme_song</literal> in <literal>.rodata</literal>.</para>
+<para condition="xm2nes;xm2gb;xm2gg">Define <literal>theme_instrument_table</literal>
+in your project.</para>
+<para condition="html">For NES, Game Boy and Game Gear, define
+<literal>theme_instrument_table</literal> in your project.</para>
+<para condition="xm2gba;html">Make the Game Boy Advance instrument table
+visible to the linker with <literal>.global theme_instrument_table</literal>
+in the file that defines it.</para>
+<para condition="xm2sms;html">Master System needs an instrument table label for
+each active track, such as <literal>theme_chn0_instrument_table</literal>.
+Several labels may refer to the same table.</para>
+</refsect1>
+
+<refsect1><title>Channels</title>
+<para condition="xm2nes;html">NES channels 0 and 1 are pulses, 2 is triangle,
+3 is noise and 4 is DMC.</para>
+<para condition="xm2gb;html">Game Boy channels 0 and 1 are pulses, 2 is wave and 3 is noise.</para>
+<para condition="xm2gba;html">Game Boy Advance uses channels 0 to 3.</para>
+<para condition="xm2gg;html">Game Gear channels 0 to 2 are tones and 3 is noise.</para>
+<para condition="xm2sms;html">Master System channels 0 to 3 are PSG, 4 to 9
+are FM melody and 10 to 12 are FM rhythm. Channels above 12 cannot be
+selected. If any are active, conversion fails unless you explicitly
+exclude them by listing channels in the supported range.</para>
+<programlisting condition="xm2sms;html">xm2sms --channels=0,1,2,3,4,5,6,7,8,9,10,11,12 theme.xm</programlisting>
+<para>By default the converter uses all player channels. Channel numbers
+refer to the XM. The song header marks missing, empty and unselected
+channels as disabled and preserves their positions.</para>
+<para condition="html">Except on Master System, the converter skips
+additional channels beyond the player's range.</para>
+<para condition="xm2nes;xm2gb;xm2gg;xm2gba">Additional XM channels beyond
+the player's range are skipped.</para>
+</refsect1>
+
+<refsect1><title>Options</title>
+<variablelist>
+<varlistentry><term><option>--output=</option><replaceable>file</replaceable></term>
+<listitem><para>Write assembly to this file instead of standard output.
+A successful conversion replaces an existing regular file atomically.
+Symbolic links and other non-regular destinations are refused.</para></listitem></varlistentry>
+
+<varlistentry><term><option>--asm=</option><replaceable>name</replaceable></term>
+<listitem>
+<para condition="xm2nes;html">NES accepts <literal>xorcyst</literal>.</para>
+<para condition="xm2gb;html">Game Boy accepts <literal>rgbds</literal> (default)
+or <literal>wla-dx</literal>. Both encode the same song data.</para>
+<para condition="html">Game Gear and Master System accept <literal>wla-dx</literal>.</para>
+<para condition="xm2gg;xm2sms">The assembler is <literal>wla-dx</literal>.</para>
+<para condition="xm2gba;html">Game Boy Advance accepts <literal>gnu</literal>.</para>
+</listitem></varlistentry>
+
+<varlistentry><term><option>--channels=</option><replaceable>list</replaceable></term>
+<listitem><para>Convert only the listed channels. Use comma-separated decimal
+numbers without spaces or duplicates. For example, <option>--channels=0,2</option>
+leaves channel 1 disabled.</para></listitem></varlistentry>
+
+<varlistentry><term><option>--order-start=</option><replaceable>first</replaceable></term>
+<term><option>--order-end=</option><replaceable>last</replaceable></term>
+<listitem><para>Select a range of positions in the XM order list, inclusive
+and numbered from zero. Both positions must exist. The defaults are the
+first and last orders. Use unpadded decimal indices to avoid interpreting a
+leading zero as octal. Each active track loops back to the start of the
+selection, regardless of the XM restart position.</para></listitem></varlistentry>
+
+<varlistentry><term><option>--label-prefix=</option><replaceable>name</replaceable></term>
+<listitem><para>The input filename without its directory and extension
+becomes the label prefix. If it contains spaces, hyphens or other characters
+your assembler rejects, set a valid identifier here. For example, use
+<option>--label-prefix=boss</option> with <filename>boss-theme.xm</filename>
+to get <literal>boss_song</literal> and matching instrument table references.</para></listitem></varlistentry>
+
+<varlistentry><term><option>--instruments-map=</option><replaceable>file</replaceable></term>
+<listitem><para>Assign XM instruments to player table indices and optionally
+transpose their notes. See Instrument maps below.</para></listitem></varlistentry>
+
+<varlistentry><term><option>--verbose</option></term>
+<listitem><para>Print the XM header to standard error.</para></listitem></varlistentry>
+<varlistentry><term><option>--help</option>, <option>--usage</option></term>
+<listitem><para>List the available options and exit.</para></listitem></varlistentry>
+<varlistentry><term><option>--version</option></term>
+<listitem><para>Print the command name and version and exit.</para></listitem></varlistentry>
+</variablelist>
+</refsect1>
+
+<refsect1><title>Instrument maps</title>
+<para>By default XM instrument 1 selects table entry 0, instrument 2
+selects entry 1, and so on. To remap an instrument, put one entry per
+line in a text file. This example assigns instrument 1 to entry 0 and
+instrument 2 to entry 3, one octave lower.</para>
+<programlisting>source:1 target:0
+source:2 target:3 transpose:-12</programlisting>
+<para>Use <option>--instruments-map=instruments.txt</option> to read the file.
+Each source (1 to 128) may appear once. Omit <literal>target</literal> to
+use source minus one. Explicit targets range from 0 to 63. The optional
+transpose is a signed number of semitones from -1000 to 1000, default 0.
+Use decimal, hexadecimal (0x prefix) or octal (leading zero).
+Blank lines and lines starting with # are ignored.</para>
+<para condition="xm2nes;html">NES tonal indices must fit in 0 to 31.
+Map XM instruments above 32 into that range. If you supply a map, include
+every instrument used by the selected tracks.</para>
+<para condition="xm2nes;html">Every NES DMC note needs an instrument on
+the same row, with or without a map. Its target selects a sample from
+0 to 63. A nonzero transpose selects a sample by adding the XM
+note number (C-0 is 1) and the transpose to the target. The result must
+also be in range. Supply the sample table and sample data separately.</para>
+<para condition="xm2gb;xm2gg;xm2sms;xm2gba">Instruments omitted from a map keep
+their default indices.</para>
+<para condition="html">On Game Boy, Game Gear, Master System and Game Boy
+Advance, instruments omitted from a map keep their default indices.</para>
+</refsect1>
+
+<refsect1><title>Effects</title>
+<para>Use hexadecimal effect parameters. The player interprets some
+commands differently from FastTracker II. In particular, 5xy and 6xy
+select a single effect each.</para>
+<programlisting>0xy, 5xy  Arpeggio (use a nonzero xy for 0xy)
+1xx, 2xx  Pitch slide up, down
+3xx       Tone portamento
+4xy       Vibrato
+6xy, Axy  Volume slide
+7xy       Tremolo
+Cxx       Set volume
+E8x       Pulse modulation
+ECx       Cut note at tick x
+Fxx       Set song speed</programlisting>
+<para>One Fxx command changes the speed of the whole song. Put it on a
+channel included in the conversion. The converter uses XM speed, ignores
+the BPM field and treats even large Fxx values as speed changes.</para>
+<para>Key-off releases a note on tracks with envelopes.
+Volume-column bytes 0x10 to 0x50 and effects
+C00 to C40 set 16 levels of volume. Both 0x50 in the volume column and
+C40 select maximum volume.</para>
+<para condition="xm2nes;html">NES DMC accepts sample triggers and speed
+changes only. DMC volume commands are ignored. NES has no panning
+or global volume command.</para>
+<para condition="xm2gb;xm2gg;xm2sms;xm2gba">8xx and volume-column Cx encode
+left, center or right panning.</para>
+<para condition="html">Outside NES, 8xx and volume-column Cx encode left,
+center or right panning.</para>
+<para condition="xm2gb;xm2gg;xm2sms">Gxx sets global volume.</para>
+<para condition="html">Gxx sets global volume on Game Boy, Game Gear and
+Master System.</para>
+<para condition="xm2gb;xm2gg;xm2sms;xm2gba;html"><phrase condition="html">On players other than NES, use</phrase><phrase condition="xm2gb;xm2gg;xm2sms;xm2gba">Use</phrase> an initial speed of 1 to 253. The converter accepts 254, but this can
+disable all tracks. Avoid FFE and FFF, which encode speeds of
+255 and zero.</para>
+<para condition="xm2gb">The Game Boy player ignores the encoded tremolo
+and pulse modulation commands.</para>
+<para condition="xm2gg;xm2sms;xm2gba">The reference player ignores the
+encoded panning, tremolo and pulse modulation commands.</para>
+<para condition="html">The Game Boy player ignores tremolo and pulse
+modulation. The Game Gear, Master System and Game Boy Advance reference
+players ignore those commands and panning.</para>
+<para condition="xm2gg;xm2gba;html">On Game Gear and Game Boy Advance,
+an Fxx command can reactivate disabled tracks because the reference
+players overwrite their speed markers. If you use Fxx, select all four
+channels (0 through 3) and make sure each contains music in the selected
+orders. Otherwise use a constant speed.</para>
+<para>Other effects, including sample offset (9xx), position jump (Bxx)
+and pattern break (Dxx), are ignored. Arrange sections in the order list.</para>
+</refsect1>
+
+<refsect1><title>Limits and diagnostics</title>
+<para condition="xm2nes;xm2gb;xm2gg;xm2gba;html">The shared song tables
+allow 240 encoded patterns and 256 order bytes across all active
+tracks, including two loop bytes per track.</para>
+<para condition="xm2nes;html">NES compresses long runs of the same pattern before checking size.</para>
+<para condition="xm2sms;html">Master System has independent tables.
+Each track allows 128 patterns and 256 order bytes including its
+two-byte loop.</para>
+<para>A size warning for a pattern of 256 bytes or more refers to
+the encoded data for one channel. The reference players can read past
+byte 255. On banked cartridges, keep each pattern in one bank unless
+the player can read across the bank boundary. If an order or pattern count exceeds a limit, use a shorter
+order range or fewer channels.</para>
+<para>Diagnostics go to standard error. Pattern, order, channel and row
+numbers are zero-based. A pattern can occur at multiple orders.
+Warnings allow conversion to continue. The command exits with status 0
+on success or a nonzero status on error.</para>
+</refsect1>
+</refentry>

@@ -1,13 +1,39 @@
-This is xm2nes, a tool that converts Fasttracker ][ eXtended Module (XM)
-files to a format suitable for use by Kent's NES music player.
+XM converters
+=============
 
-See INSTALL for installation instructions.
+Convert a FastTracker II module into assembly for Kent Hansen's music
+players. Your project supplies the player, instruments and any samples.
 
-See doc/index.html for documentation, or do "man xm2nes" after
-installation.
+Build with make, then try one of these commands with your own theme.xm.
 
-Run "make test" with Python 3 to build xm2nes and run the converter tests.
-CI also checks installation and removal on Ubuntu and macOS, then runs
-the tests with Clang's address and undefined behavior sanitizers on Linux.
+    ./xm2nes --output=theme.inc theme.xm
+    ./xm2gb --output=theme.inc theme.xm
 
-CI compares the converted songs with the approved nesdev sources.
+Include theme.inc in the matching player project. It defines theme_song
+and expects your instrument definitions at theme_instrument_table.
+Use --instruments-map=FILE to assign XM instruments to table entries.
+
+Player sources
+
+    NES       https://github.com/khansen/nesdev/tree/main/lib/nes/sound
+    Game Boy  https://github.com/khansen/gbdev/tree/master/lib/gb
+
+Example instrument tables and includes from Dire, Dire Docks
+
+    https://github.com/khansen/nesdev/blob/5a3cf3284c4876bd48cf81498517b3c0dd75b979/music/dire-dire-docks/song.asm
+    https://github.com/khansen/gbdev/blob/9363e1dc912e65f1a8c32f7f9a107890b1e2308c/music/dire-dire-docks/song.s
+
+Choose the command for your player.
+
+    xm2nes               NES                  XORcyst
+    xm2gb                Game Boy             RGBDS
+    xm2gb --asm=wla-dx   Game Boy             WLA-DX
+    xm2gg                Game Gear            WLA-DX
+    xm2sms               Master System + FM   WLA-DX
+    xm2gba               Game Boy Advance     GNU assembler
+
+See doc/index.html for channel layouts, effects and examples. Each
+command also has a manual page, such as man xm2gb, after installation.
+
+See INSTALL for build and installation instructions.
+Upgrading? See MIGRATION.md.
