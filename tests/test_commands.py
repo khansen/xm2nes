@@ -255,6 +255,22 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.pattern(asm, channel=1), bytes.fromhex("01 01 B1 28"))
         self.assertIn(".db $00\n.db $FE,0\n", asm)
 
+    def test_reader_boundaries(self):
+        data = song([[bytes((44, 1, 0, 0, 0))]])
+        for length in (0, 335, 336, 344, 345, len(data) - 1):
+            with self.subTest(length=length):
+                self.diagnostics(data[:length], success=False)
+        for offset, value in ((37, 0), (68, 0), (68, 33), (336, 8),
+                              (340, 1), (341, 0), (342, 1), (343, 1), (343, 8)):
+            with self.subTest(offset=offset, value=value):
+                bad = bytearray(data)
+                bad[offset] = value
+                self.diagnostics(bad, success=False)
+        # Empty pattern, then the same phrase packed and unpacked.
+        self.diagnostics(data[:343] + bytes(2))
+        self.diagnostics(data[:343] + bytes((9, 0, 44, 1, 0, 0, 0)) + bytes([128]) * 4)
+        self.diagnostics(data)
+
     def test_missing_pattern(self):
         self.reject([[bytes(5)]], [1], "out-of-range pattern")
 
