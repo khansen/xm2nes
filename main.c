@@ -23,7 +23,7 @@
 
 #include "xm2gb.h"
 
-static char program_version[] = "xm2gb 5.0.1";
+static char program_version[] = "xm2gb 5.0.2";
 
 /* Prints usage message and exits. */
 static void usage()
