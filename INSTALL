@@ -1,7 +1,19 @@
-Build with GNU Make and a POSIX C compiler.
+Build with GNU Make and a C99 compiler on a POSIX system.
 
     make
-    make install prefix="$HOME/.local"
+    make test
 
-The default prefix is /usr/local. Use the same prefix with make uninstall.
-Set DESTDIR to stage the executables and manual pages for packaging.
+Tests require Python 3.9 or later. To install all five commands and their
+manuals under your home directory, run
+
+    make install prefix="$HOME/.local"
+    export PATH="$HOME/.local/bin:$PATH"
+    man -M "$HOME/.local/share/man" xm2nes
+
+Installation uses gzip. The default prefix is /usr/local. To uninstall,
+run make uninstall with the same prefix. Set DESTDIR to stage a package.
+
+The manuals are included. To regenerate them after editing
+doc/converters.docbook, run make doc with xsltproc and DocBook XSL
+installed. Set docbookxsldir to the directory containing the html and
+manpages stylesheets if make cannot find them.

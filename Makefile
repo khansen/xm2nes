@@ -34,7 +34,7 @@ install: all
 	$(INSTALL) -d "$(DESTDIR)$(bindir)" "$(DESTDIR)$(mandir)/man1"
 	@set -e; for tool in $(TOOLS); do \
 		$(INSTALL) -m 0755 "$$tool" "$(DESTDIR)$(bindir)/$$tool"; \
-		$(INSTALL) -m 0644 xm2nes.1 "$(DESTDIR)$(mandir)/man1/$$tool.1"; \
+		$(INSTALL) -m 0644 "$$tool.1" "$(DESTDIR)$(mandir)/man1/$$tool.1"; \
 		gzip -f "$(DESTDIR)$(mandir)/man1/$$tool.1"; \
 	done
 
@@ -43,12 +43,12 @@ uninstall:
 		rm -f "$(DESTDIR)$(bindir)/$$tool" "$(DESTDIR)$(mandir)/man1/$$tool.1.gz"; \
 	done
 
-doc: xm2nes-refentry.docbook
+doc: doc/converters.docbook
 	@echo "Generating man + HTML docs..."
 	@set -e; XSLDIR="$(docbookxsldir)"; \
 	if [ -z "$$XSLDIR" ]; then \
 	  if command -v brew >/dev/null 2>&1; then \
-	    PFX="$$(brew --prefix docbook-xsl 2>/dev/null)"; \
+	    PFX="$$(brew --prefix docbook-xsl 2>/dev/null || :)"; \
 	  else \
 	    PFX=""; \
 	  fi; \
@@ -63,7 +63,7 @@ doc: xm2nes-refentry.docbook
 	    /opt/local/share/xsl/docbook-xsl \
 	    /usr/share/sgml/docbook/xsl-stylesheets \
 	    /sw/share/xml/xsl/docbook-xsl ; do \
-	    if [ -f "$$d/manpages/docbook.xsl" ]; then \
+	    if [ -f "$$d/manpages/profile-docbook.xsl" ]; then \
 	      XSLDIR="$$d"; \
 	      break; \
 	    fi; \
@@ -74,13 +74,19 @@ doc: xm2nes-refentry.docbook
 	  echo "Try: make docbookxsldir=\"$$PFX/docbook-xsl\" doc"; \
 	  exit 1; \
 	fi; \
-	mkdir -p doc; \
 	tmp=$$(mktemp -d doc/.man.XXXXXX); \
 	trap 'rm -rf "$$tmp"' EXIT; \
 	XSLDIR=$$(cd "$$XSLDIR" && pwd); \
-	(cd "$$tmp" && xsltproc "$$XSLDIR/manpages/docbook.xsl" "$(CURDIR)/$<"); \
-	mv "$$tmp/xm2nes.1" xm2nes.1; \
-	xsltproc "$$XSLDIR/html/docbook.xsl" $< > doc/index.html; \
+	for tool in $(TOOLS); do \
+	  (cd "$$tmp" && xsltproc --nonet --stringparam profile.condition "$$tool" \
+	    "$$XSLDIR/manpages/profile-docbook.xsl" "$(CURDIR)/$<"); \
+	  test -s "$$tmp/$$tool.1"; \
+	done; \
+	xsltproc --nonet --stringparam profile.condition html \
+	  --stringparam html.stylesheet manual.css \
+	  "$$XSLDIR/html/profile-docbook.xsl" $< > "$$tmp/index.html"; \
+	mv "$$tmp"/*.1 .; \
+	mv "$$tmp/index.html" doc/index.html; \
 	echo "Documentation generated."
 
 test: all

@@ -60,12 +60,28 @@ jobs:
             tools=(xm2nes xm2gb xm2gg xm2sms xm2gba)
             for tool in "${tools[@]}"; do
               cmp "$tool" "$prefix/bin/$tool"
-              gzip -dc "$prefix/share/man/man1/$tool.1.gz" | cmp - xm2nes.1
+              gzip -dc "$prefix/share/man/man1/$tool.1.gz" | cmp - "$tool.1"
             done
             python3 tests/check_songs.py "$prefix/bin" nesdev gbdev
             make uninstall DESTDIR="$stage" prefix=/usr
             test -z "$(find "$stage" -type f -print)"
           } 2>&1 | tee "$RUNNER_TEMP/xm2nes-ci/install.log"
+      - name: Check generated manuals
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes docbook-xsl xsltproc mandoc lynx
+          render_manuals() {
+            for page in xm2*.1; do
+              # The last line contains the generation date.
+              mandoc -Tascii "$page" | sed '$d'
+            done
+            lynx -dump doc/index.html
+          }
+          render_manuals > "$RUNNER_TEMP/checked-in.txt"
+          make doc
+          render_manuals > "$RUNNER_TEMP/regenerated.txt"
+          diff -u "$RUNNER_TEMP/checked-in.txt" "$RUNNER_TEMP/regenerated.txt"
       - name: Upload logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

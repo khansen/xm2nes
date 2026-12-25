@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -52,6 +53,18 @@ class SuiteTests(unittest.TestCase):
                 alias = self.root / ("renamed-" + name)
                 alias.symlink_to(TOOLS / name)
                 self.assertEqual(self.convert(alias), asm)
+
+    def test_manuals(self):
+        root = Path(__file__).resolve().parents[1]
+        html = (root / "doc/index.html").read_text()
+        for name in ASSEMBLERS:
+            with self.subTest(tool=name):
+                page = (root / f"{name}.1").read_text().replace(r"\-", "-")
+                self.assertIn(f'.TH "{name.upper()}" "1"', page)
+                self.assertIn(f'.SH "NAME"\n{name} - ', page)
+                for option in re.findall(r"--[a-z-]+", self.convert(name, "--help")):
+                    self.assertIn(option, page)
+                    self.assertIn(option, html)
 
     def test_dialects(self):
         rgbds = self.convert("xm2gb")
