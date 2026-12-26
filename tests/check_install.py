@@ -40,17 +40,18 @@ def check(build):
         if files != wanted:
             raise AssertionError(f"unexpected or missing files: {files ^ wanted}")
 
-    make("install", "TOOLS=xm2gb")
-    check_build({"xm2gb"})
-    check_install({"xm2gb"})
+    # Removing xm2gb must leave xm2gba and its manual intact.
+    make("install", "TOOLS=xm2gba")
+    check_build({"xm2gba"})
+    check_install({"xm2gba"})
 
-    make("install", "TOOLS=xm2nes xm2sms")
-    check_build({"xm2gb", "xm2nes", "xm2sms"})
-    check_install({"xm2gb", "xm2nes", "xm2sms"})
+    make("install", "TOOLS=xm2nes xm2gb")
+    check_build({"xm2gba", "xm2nes", "xm2gb"})
+    check_install({"xm2gba", "xm2nes", "xm2gb"})
 
-    make("uninstall", "TOOLS=xm2nes xm2sms")
-    check_install({"xm2gb"})
-    make("uninstall", "TOOLS=xm2gb")
+    make("uninstall", "TOOLS=xm2nes xm2gb")
+    check_install({"xm2gba"})
+    make("uninstall", "TOOLS=xm2gba")
     check_install(set())
 
 
