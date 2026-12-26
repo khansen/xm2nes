@@ -79,11 +79,10 @@ and pattern break (Dxx), are ignored. Arrange sections in the order list.</p></d
 allow 240 encoded patterns and 256 order bytes across all active
 tracks, including two loop bytes per track.</p><p>NES compresses long runs of the same pattern before checking size.</p><p>Master System has independent tables.
 Each track allows 128 patterns and 256 order bytes including its
-two-byte loop.</p><p>A size warning for a pattern of 256 bytes or more refers to
-the encoded data for one channel. The reference players can read past
-byte 255. On banked cartridges, keep each pattern in one bank unless
-the player can read across the bank boundary. If an order or pattern count exceeds a limit, use a shorter
-order range or fewer channels.</p><p>Diagnostics go to standard error. Pattern, order, channel and row
+two-byte loop.</p><p>Individual patterns can exceed 256 bytes. On banked cartridges,
+keep each pattern in one bank unless the player supports crossing
+bank boundaries. If an order or pattern count exceeds a limit, use
+a shorter order range or fewer channels.</p><p>Diagnostics go to standard error. Pattern, order, channel and row
 numbers are zero-based. A pattern can occur at multiple orders.
 Warnings allow conversion to continue. The command exits with status 0
 on success or a nonzero status on error.</p></div></div></body></html>

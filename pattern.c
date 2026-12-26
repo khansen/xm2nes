@@ -114,19 +114,19 @@ static int dmc_row(const struct pattern_source *src, int index, int row,
         return 0;
     }
     if (!n->instrument) {
-        print_location(src->filename, src->xm, index, src->channel, row, NULL);
+        print_location(src->filename, src->xm, index, src->channel, row);
         fprintf(stderr, "DMC note 0x%.2X has no instrument\n", n->note);
         return 1;
     }
     const struct instr_mapping *m = &map[n->instrument - 1];
     int sample = m->target_instr;
     if (sample < 0) {
-        print_location(src->filename, src->xm, index, src->channel, row, NULL);
+        print_location(src->filename, src->xm, index, src->channel, row);
         fprintf(stderr, "unmapped DMC instrument %d\n", n->instrument);
         return 1;
     }
     if (sample > NES_MAX_DMC_SAMPLE_INDEX) {
-        print_location(src->filename, src->xm, index, src->channel, row, NULL);
+        print_location(src->filename, src->xm, index, src->channel, row);
         fprintf(stderr, "DMC instrument %d maps to invalid sample index %d (expected 0..63)\n",
                 n->instrument, sample);
         return 1;
@@ -135,7 +135,7 @@ static int dmc_row(const struct pattern_source *src, int index, int row,
     if (m->transpose)
         sample += n->note + m->transpose;
     if (sample < 0 || sample > NES_MAX_DMC_SAMPLE_INDEX) {
-        print_location(src->filename, src->xm, index, src->channel, row, NULL);
+        print_location(src->filename, src->xm, index, src->channel, row);
         fprintf(stderr, "DMC sample index %d out of range (expected 0..63)\n", sample);
         return 1;
     }
@@ -209,12 +209,12 @@ static int tonal_row(const struct pattern_source *src, int index, int row,
     if (n->instrument && n->instrument != state->instrument) {
         int target = options->instr_map[n->instrument - 1].target_instr;
         if (target < 0) {
-            print_location(src->filename, src->xm, index, src->channel, row, NULL);
+            print_location(src->filename, src->xm, index, src->channel, row);
             fprintf(stderr, "unmapped tonal instrument %d\n", n->instrument);
             return 1;
         }
         if (nes && target > NES_MAX_TONAL_INSTRUMENT) {
-            print_location(src->filename, src->xm, index, src->channel, row, NULL);
+            print_location(src->filename, src->xm, index, src->channel, row);
             fprintf(stderr, "tonal instrument %d maps to invalid target %d (expected 0..31)\n",
                     n->instrument, target);
             return 1;

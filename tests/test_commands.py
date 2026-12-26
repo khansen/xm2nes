@@ -99,12 +99,11 @@ class CommandTests(unittest.TestCase):
         # The version entered after a slide takes one extra byte.
         rows = ([bytes((0, 0, 0x50, 0, 0))] + [bytes((44, 1, 0x30, 0, 0))] * 117
                 + [bytes((44, 0, 0, 0, 0))] * 2)
-        data = song([[bytes((44, 1, 0, 0, 0))], rows,
-                     [bytes((44, 0, 0, 10, 4))]], [1, 2, 1, 0, 1])
-        entry = "orders 0, 2" if NES else "order 2"
-        self.assertEqual(self.diagnostics(data),
-                         f"input: pattern 1 ({entry}), channel 0: "
-                         "encoded pattern size 256 bytes (threshold 256)\n")
+        patterns = [[bytes((44, 1, 0, 0, 0))], rows, [bytes((44, 0, 0, 10, 4))]]
+        order = [1, 2, 1, 0, 1]
+        self.assertEqual(self.diagnostics(song(patterns, order)), "")
+        asm = self.assemble(patterns, order)
+        self.assertEqual(sorted(len(self.pattern(asm, i)) for i in (1, 2)), [255, 256])
 
     def test_transpose_before_narrowing(self):
         for note, shift in ((96, 40), (44, -200)):
@@ -128,10 +127,21 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.diagnostics(data, mapping="source:1 target:0 transpose:-200\n"),
                          "input: pattern 0 (order 0), channel 3, row 0: note overflow (42 -200)\n")
 
-    def test_pattern_size_location(self):
-        data = song([[bytes((44, 1, 0x30, 0, 0))] * 128], [0, 0])
-        self.assertRegex(self.diagnostics(data),
-                         r"^input: pattern 0 \(orders 0, 1\), channel 0: encoded pattern size \d+ bytes")
+    def test_long_pattern(self):
+        note = bytes((44, 1, 0x30, 0, 0))
+        rows = [note] * 120
+        self.assertEqual(self.diagnostics(song([rows])), "")
+        pattern = self.pattern(self.assemble([rows]))
+        self.assertEqual(len(pattern), 257)
+        self.assertEqual(pattern[255:], bytes.fromhex("D8 2C"))
+
+        # Extended speed spans offsets 255 and 256. Check the next row mask too.
+        rows = [note] * 144
+        rows[119] = bytes((0, 0, 0, 15, 17))
+        self.assertEqual(self.diagnostics(song([rows], [0, 0])), "")
+        pattern = self.pattern(self.assemble([rows], [0, 0]))
+        self.assertEqual(len(pattern), 310)
+        self.assertEqual(pattern[255:259], bytes([0xf2, 17 if NES else 18, 0xf3, 0xff]))
 
     def test_unreferenced_location(self):
         data = song([[bytes(5)], [bytes((98, 0, 0, 0, 0))]], [0])
