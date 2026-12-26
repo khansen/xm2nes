@@ -77,8 +77,9 @@ xm2sms --channels=0,1,2,3,4,5,6,7,8,9,10,11,12 --instruments-map=instruments.txt
 
 1. Try `make install prefix="$HOME/.local/xm7"` and put that prefix's
    `bin` directory first on `PATH`. Installing in an existing prefix
-   replaces matching commands, including any older `xm2gb`. Uninstall
-   affects all five commands.
+   replaces matching commands, including any older `xm2gb`. By default,
+   `make uninstall` removes all five converters and their manuals.
+   See [INSTALL](INSTALL) to select which tools to install or remove.
 2. Manuals go in `prefix/share/man/man1`. Check `man -aw xm2nes` for a
    stale page because 6.0.3 picked a directory from `manpath`. If
    needed, uninstall 6.0.3 from its original build **before** reusing

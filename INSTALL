@@ -1,17 +1,31 @@
-Build with GNU Make and a C99 compiler on a POSIX system.
+Use GNU Make and a C99 compiler on a POSIX system. To build just the
+NES converter, run
 
-    make
-    make test
+    make xm2nes
 
-Tests require Python 3.9 or later. To install all five commands and their
-manuals under your home directory, run
+To build and install all five converters and their manuals, run
 
     make install prefix="$HOME/.local"
+
+To select converters, pass TOOLS on the make command line. Quote
+the list for multiple converters. Exporting TOOLS alone has no effect.
+
+    make install TOOLS=xm2nes prefix="$HOME/.local"
+    make install TOOLS="xm2nes xm2gb" prefix="$HOME/.local"
+
+To use the commands and manuals installed under $HOME/.local, run
+
     export PATH="$HOME/.local/bin:$PATH"
     man -M "$HOME/.local/share/man" xm2nes
 
-Installation uses gzip. The default prefix is /usr/local. To uninstall,
-run make uninstall with the same prefix. Set DESTDIR to stage a package.
+By default, make uninstall removes all five converters and their
+manuals. To remove only your selection, repeat TOOLS and prefix.
+
+    make uninstall TOOLS="xm2nes xm2gb" prefix="$HOME/.local"
+
+Installation uses gzip. The default prefix is /usr/local. Set DESTDIR
+to stage a package. Run make test with Python 3.9 or later to build
+and test the full suite.
 
 The manuals are included. To regenerate them after editing
 doc/converters.docbook, run make doc with xsltproc and DocBook XSL
