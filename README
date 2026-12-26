@@ -35,5 +35,5 @@ Choose the command for your player.
 See doc/index.html for channel layouts, effects and examples. Each
 command also has a manual page, such as man xm2gb, after installation.
 
-See INSTALL for build and installation instructions.
+See INSTALL to build and install one converter or the full suite.
 Upgrading? See MIGRATION.md.
