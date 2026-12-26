@@ -65,6 +65,7 @@ jobs:
             python3 tests/check_songs.py "$prefix/bin" nesdev gbdev
             make uninstall DESTDIR="$stage" prefix=/usr
             test -z "$(find "$stage" -type f -print)"
+            python3 tests/check_install.py
           } 2>&1 | tee "$RUNNER_TEMP/xm2nes-ci/install.log"
       - name: Check generated manuals
         if: runner.os == 'Linux'
