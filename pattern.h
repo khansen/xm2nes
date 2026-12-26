@@ -32,8 +32,7 @@ struct pattern_source {
     int index; /* channel-local encoding, before order compression */
 };
 
-void print_location(const char *, const struct xm *, int pattern, int channel,
-                    int row, const struct pattern_source *);
+void print_location(const char *, const struct xm *, int pattern, int channel, int row);
 void pattern_warning(const struct pattern_source *, int row, const char *, ...);
 int replaces_tonal_effect(const struct xm_pattern_slot *);
 int encode_pattern(const struct pattern_source *, int pattern, int preserve_effect,

@@ -2,12 +2,12 @@
 .\"     Title: xm2nes
 .\"    Author: Kent Hansen
 .\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
-.\"      Date: 12/25/2026
+.\"      Date: 12/26/2026
 .\"    Manual: XM converters
 .\"    Source: Kent Hansen
 .\"  Language: English
 .\"
-.TH "XM2NES" "1" "12/25/2026" "Kent Hansen" "XM converters"
+.TH "XM2NES" "1" "12/26/2026" "Kent Hansen" "XM converters"
 .\" -----------------------------------------------------------------
 .\" * Define some portability stuff
 .\" -----------------------------------------------------------------
@@ -178,7 +178,7 @@ The shared song tables allow 240 encoded patterns and 256 order bytes across all
 .PP
 NES compresses long runs of the same pattern before checking size\&.
 .PP
-A size warning for a pattern of 256 bytes or more refers to the encoded data for one channel\&. The reference players can read past byte 255\&. On banked cartridges, keep each pattern in one bank unless the player can read across the bank boundary\&. If an order or pattern count exceeds a limit, use a shorter order range or fewer channels\&.
+Individual patterns can exceed 256 bytes\&. On banked cartridges, keep each pattern in one bank unless the player supports crossing bank boundaries\&. If an order or pattern count exceeds a limit, use a shorter order range or fewer channels\&.
 .PP
 Diagnostics go to standard error\&. Pattern, order, channel and row numbers are zero\-based\&. A pattern can occur at multiple orders\&. Warnings allow conversion to continue\&. The command exits with status 0 on success or a nonzero status on error\&.
 .SH "AUTHOR"

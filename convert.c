@@ -21,24 +21,16 @@
 
 #include "pattern.h"
 
-/* Cell diagnostics identify all original uses, even for a partial
-   conversion. Size diagnostics describe only the emitted encoding. */
+/* Report all original uses, even for a partial conversion. */
 void print_location(const char *filename, const struct xm *xm,
-                    int pattern, int channel, int row,
-                    const struct pattern_source *encoding)
+                    int pattern, int channel, int row)
 {
     const struct xm_header *h = &xm->header;
     int order, count = 0;
     unsigned char orders[256];
     for (order = 0; order < h->song_length; ++order) {
-        if (h->pattern_order_table[order] != pattern)
-            continue;
-        if (encoding) {
-            int pos = order - encoding->start;
-            if (pos < 0 || pos >= encoding->length || encoding->indices[pos] != encoding->index)
-                continue;
-        }
-        orders[count++] = order;
+        if (h->pattern_order_table[order] == pattern)
+            orders[count++] = order;
     }
 
     fprintf(stderr, "%s: pattern %d (", filename ? filename : "<input>", pattern);
@@ -63,14 +55,14 @@ void pattern_warning(const struct pattern_source *src, int row,
         pi = src->xm->header.pattern_order_table[src->start + pos];
         if (src->indices[pos] == src->index)
             seen[pi] |= CURRENT;
-        else if (row >= 0 && src->indices[pos] < src->index)
+        else if (src->indices[pos] < src->index)
             seen[pi] |= EARLIER;
     }
     for (pi = 0; pi < src->xm->header.pattern_count; ++pi) {
         va_list args;
         if (seen[pi] != CURRENT)
             continue;
-        print_location(src->filename, src->xm, pi, src->channel, row, row < 0 ? src : NULL);
+        print_location(src->filename, src->xm, pi, src->channel, row);
         va_start(args, format);
         vfprintf(stderr, format, args);
         va_end(args);
@@ -90,12 +82,12 @@ static int validate_xm_patterns(const struct xm *xm, const char *input_filename)
             for (chn = 0; chn < xm->header.channel_count; ++chn) {
                 const struct xm_pattern_slot *n = &row_slots[chn];
                 if (n->note > XM_KEY_OFF_NOTE) {
-                    print_location(fname, xm, pi, chn, row, NULL);
+                    print_location(fname, xm, pi, chn, row);
                     fprintf(stderr, "invalid note 0x%.2X (expected 0..97)\n", n->note);
                     return -1;
                 }
                 if (n->instrument > XM_MAX_INSTRUMENT) {
-                    print_location(fname, xm, pi, chn, row, NULL);
+                    print_location(fname, xm, pi, chn, row);
                     fprintf(stderr, "invalid instrument %d (expected 0..128)\n", n->instrument);
                     return -1;
                 }
@@ -226,7 +218,7 @@ static int build_track(const struct xm *xm, const struct options *options,
     if (ch >= options->tracks) {
         if (options->player != SMS)
             return 0;
-        print_location(options->input_filename, xm, orders[pos], ch, -1, NULL);
+        print_location(options->input_filename, xm, orders[pos], ch, -1);
         fprintf(stderr, "active channel outside the 13-track SMS player\n");
         return 1;
     }
@@ -247,8 +239,6 @@ static int build_track(const struct xm *xm, const struct options *options,
         struct pattern *p = &track->patterns[i];
         if (encode_pattern(&src, refs[i].index, refs[i].preserve_effect, options, p))
             return 1;
-        if (p->size >= 256)
-            pattern_warning(&src, -1, "encoded pattern size %d bytes (threshold 256)\n", p->size);
     }
     return 0;
 }
